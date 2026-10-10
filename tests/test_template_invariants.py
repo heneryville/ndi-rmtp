@@ -162,3 +162,9 @@ def test_start_narrates_progress():
     assert "/api/start/progress" in script
     # The Start button must lock while a start is in flight, or a second click 409s.
     assert "gl.startBtn.disabled = true" in script
+
+
+def test_api_mode_polls_fast_only_for_the_first_four_minutes():
+    # Each poll costs YouTube quota; 10 s for the first 240 s of a stream, then 60 s.
+    script = _script_source(_template_source())
+    assert "_lastUptime < 240 ? 10000 : 60000" in script

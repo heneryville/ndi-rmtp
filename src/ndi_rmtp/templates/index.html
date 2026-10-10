@@ -529,7 +529,9 @@
     function scheduleYouTube() {
       clearTimeout(_ytTimer);
       const active = ["STARTING", "STREAMING"].includes(document.body.dataset.state);
-      const delay = _ytMode === "api" ? (active ? 10000 : 60000) : (document.body.dataset.state === "STREAMING" ? 30000 : 120000);
+      // API polls cost quota: fast while a stream is young, then once a minute.
+      const apiDelay = active && _lastUptime < 240 ? 10000 : 60000;
+      const delay = _ytMode === "api" ? apiDelay : (document.body.dataset.state === "STREAMING" ? 30000 : 120000);
       _ytTimer = setTimeout(async () => {
         await pollYouTube();
         scheduleYouTube();

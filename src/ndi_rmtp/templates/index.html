@@ -25,6 +25,21 @@
   <div id="flash" class="flash flash-error" hidden></div>
 
   <main>
+    {# Narrates a Start step by step; driven by /api/start/progress, /api/status and /api/youtube. #}
+    <section class="card golive" id="golive" hidden aria-live="polite">
+      <div class="golive-bar"><span id="golive-bar-fill"></span></div>
+      <div class="golive-head">
+        <h2 id="golive-title">Going live…</h2>
+        <span class="golive-timer" id="golive-timer">0:00</span>
+      </div>
+      <ol class="golive-steps" id="golive-steps"></ol>
+      <div class="golive-actions">
+        <a class="btn-primary" id="golive-watch" href="#" target="_blank" rel="noopener" hidden>Watch on YouTube ↗</a>
+        <button type="button" class="btn-secondary" id="golive-copy" hidden>Copy link</button>
+        <button type="button" class="btn-secondary" id="golive-fallback" hidden>Start without YouTube setup</button>
+        <button type="button" class="btn-secondary" id="golive-close" hidden>Close</button>
+      </div>
+    </section>
     <!-- =====================================================================
          SETUP PAGE  (visible when body[data-state="IDLE" | "ERROR"])
          Everything the operator needs to configure and start a stream.
@@ -265,6 +280,8 @@
         if (data && data.detail) msg = data.detail;
       } catch (_) { /* leave generic fallback */ }
       if (evt.detail.pathInfo?.requestPath === "/api/start" && xhr.status === 424 && ytFallback) ytFallback.hidden = false;
+      // The going-live card already shows the failure against its step.
+      if (evt.detail.pathInfo?.requestPath === "/api/start" && !document.getElementById("golive").hidden) return;
       showFlash(msg);
     });
 
@@ -579,6 +596,121 @@
       if (path === "/api/start") ytFallback.hidden = true;
       if (path !== "/api/stop") return;
       try { const d = JSON.parse(evt.detail.xhr.responseText); if (d.warning) showFlash(d.warning); } catch (_) {}
+    });
+
+    // ---- Going-live narration --------------------------------------------
+    const GL_STEPS = {
+      camera:  ["Camera",            "Looking for the camera…"],
+      youtube: ["YouTube broadcast", "Creating today's broadcast…"],
+      encoder: ["Encoder",           "Starting the encoder…"],
+      video:   ["Video",             "Waiting for the first frame…"],
+      live:    ["Live on YouTube",   "Waiting for YouTube to go live (usually 10–30 seconds)…"],
+    };
+    const gl = {
+      card: document.getElementById("golive"), title: document.getElementById("golive-title"),
+      timer: document.getElementById("golive-timer"), list: document.getElementById("golive-steps"),
+      bar: document.getElementById("golive-bar-fill"), watch: document.getElementById("golive-watch"),
+      copy: document.getElementById("golive-copy"), fallback: document.getElementById("golive-fallback"),
+      close: document.getElementById("golive-close"), startBtn: document.getElementById("start-btn"),
+    };
+    let _gl = null;  // {t0, progress, status, yt, requestDone, finished}
+
+    function glBegin() {
+      _gl = { t0: Date.now(), progress: { steps: [], done: {}, phase: "camera" }, status: null, yt: null,
+              requestDone: false, finished: false };
+      gl.card.hidden = false; gl.card.dataset.result = "";
+      gl.title.textContent = "Going live…";
+      [gl.watch, gl.copy, gl.fallback, gl.close].forEach(el => el.hidden = true);
+      gl.startBtn.disabled = true; gl.startBtn.textContent = "Starting…";
+      glLoop();
+    }
+
+    function glStepState(step) {
+      const p = _gl.progress;
+      if (p.error && step === p.phase) return ["failed", p.error];
+      if (p.done[step]) return ["done", p.done[step]];
+      if (step === "video" && _gl.status?.state === "STREAMING") return ["done", "Video is flowing"];
+      if (step === "video" && _gl.status?.state === "ERROR") return ["failed", _gl.status.last_error || "The encoder stopped."];
+      if (step === "live" && _gl.yt?.state === "live") return ["done", "Viewers can watch now"];
+      const firstOpen = p.steps.find(s => !p.done[s] && !(s === "video" && _gl.status?.state === "STREAMING"));
+      if (step === firstOpen && !p.error) {
+        const waited = (Date.now() - _gl.t0) / 1000;
+        if (step === "live" && waited > 120) return ["active", "YouTube still hasn't started it. Try Stop, then Start."];
+        return ["active", GL_STEPS[step][1]];
+      }
+      return ["pending", ""];
+    }
+
+    function glRender() {
+      const p = _gl.progress;
+      const states = p.steps.map(s => [s, ...glStepState(s)]);
+      gl.list.innerHTML = states.map(([s, st, detail]) => `
+        <li class="gl-step gl-${st}"><span class="gl-icon" aria-hidden="true"></span>
+          <span class="gl-label">${GL_STEPS[s][0]}</span>
+          <span class="gl-detail">${escapeHtml(detail)}</span></li>`).join("");
+      const done = states.filter(([, st]) => st === "done").length;
+      gl.bar.style.width = `${p.steps.length ? Math.round(100 * done / p.steps.length) : 0}%`;
+      const secs = Math.floor((Date.now() - _gl.t0) / 1000);
+      gl.timer.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+
+      const failed = states.some(([, st]) => st === "failed");
+      const allDone = p.steps.length > 0 && done === p.steps.length;
+      if (failed) {
+        gl.card.dataset.result = "failed"; gl.title.textContent = "Couldn't start";
+        gl.fallback.hidden = !p.fallback; gl.close.hidden = false; glFinish();
+      } else if (allDone) {
+        const api = p.steps.includes("live");
+        gl.card.dataset.result = "live";
+        gl.title.textContent = api ? "You're live!" : "Streaming to YouTube";
+        const url = _gl.yt?.watch_url || p.watch_url;
+        if (url) { gl.watch.href = url; gl.watch.hidden = false; gl.copy.hidden = false; gl.copy.dataset.url = url; }
+        gl.close.hidden = false; glFinish();
+      }
+    }
+
+    function glFinish() {
+      _gl.finished = true;
+      gl.startBtn.disabled = false; gl.startBtn.textContent = "▶ Start Stream";
+    }
+
+    async function glLoop() {
+      let ytTick = 0;
+      while (_gl && !_gl.finished) {
+        try {
+          const [p, st] = await Promise.all([
+            fetch("/api/start/progress").then(r => r.json()),
+            fetch("/api/status").then(r => r.json()),
+          ]);
+          if (p.steps?.length) _gl.progress = p;
+          _gl.status = st;
+          if (p.steps?.includes("live") && st.state === "STREAMING" && ytTick++ % 4 === 0) {
+            _gl.yt = await fetch("/api/youtube").then(r => r.json());
+          }
+        } catch (_) { /* keep narrating; the next tick retries */ }
+        glRender();
+        if (Date.now() - _gl.t0 > 180000 && !_gl.finished) { gl.close.hidden = false; glFinish(); }
+        await new Promise(r => setTimeout(r, 500));
+      }
+    }
+
+    document.body.addEventListener("htmx:beforeRequest", (evt) => {
+      if (evt.detail.pathInfo?.requestPath === "/api/start" && evt.detail.elt?.id === "start-form") glBegin();
+    });
+    gl.close.addEventListener("click", () => { gl.card.hidden = true; });
+    document.body.addEventListener("htmx:beforeRequest", (evt) => {
+      if (evt.detail.pathInfo?.requestPath === "/api/stop") { if (_gl) _gl.finished = true; gl.card.hidden = true; }
+    });
+    gl.copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(gl.copy.dataset.url); gl.copy.textContent = "Copied"; }
+      catch (_) { showFlash(gl.copy.dataset.url); }
+      setTimeout(() => { gl.copy.textContent = "Copy link"; }, 2000);
+    });
+    gl.fallback.addEventListener("click", async () => {
+      glBegin();
+      const body = new FormData(document.getElementById("start-form"));
+      body.set("skip_youtube", "true");
+      const r = await fetch("/api/start", { method: "POST", body });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); showFlash(d.detail || `Start failed (HTTP ${r.status}).`); }
     });
 
     // Convert /api/sources JSON into <option>s on the source <select>

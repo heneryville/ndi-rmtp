@@ -776,3 +776,52 @@ def test_api_youtube_scrape_mode_after_manual_start(tmp_path, config, streamer, 
     yt.manager.is_manual = MagicMock(return_value=True)
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
     assert c.get("/api/youtube", headers=AUTH).json()["mode"] == "scrape"
+
+
+def _progress_client(tmp_path, config, streamer, discovery, yt, **kw):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt, **kw)
+    return c, c.app.state.start_progress
+
+
+def test_start_progress_reports_each_phase_in_order(tmp_path, config, streamer, discovery, yt):
+    seen = []
+    c, progress = _progress_client(tmp_path, config, streamer, discovery, yt)
+    yt.manager.prepare.side_effect = lambda w: seen.append(dict(progress)) or Prepared("b1", "api-key", "u", reused=True)
+    streamer.start.side_effect = lambda **kw: seen.append(dict(progress))
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    assert [s["phase"] for s in seen] == ["youtube", "encoder"]
+    assert seen[0]["steps"] == ["camera", "youtube", "encoder", "video", "live"]
+    assert "SRC1" in seen[0]["done"]["camera"]
+    assert seen[1]["done"]["youtube"] == "Reusing today's broadcast"
+    final = c.get("/api/start/progress", headers=AUTH).json()
+    assert final["phase"] == "video" and final["error"] is None and final["watch_url"] == "u"
+
+
+def test_start_progress_for_unlinked_ward_skips_youtube_steps(tmp_path, config, streamer, discovery, yt):
+    c, _ = _progress_client(tmp_path, config, streamer, discovery, yt, linked=False)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    p = c.get("/api/start/progress", headers=AUTH).json()
+    assert p["steps"] == ["camera", "encoder", "video"]
+
+
+def test_start_progress_records_failure(tmp_path, config, streamer, discovery, yt):
+    yt.manager.prepare.side_effect = PrepareError("quota gone")
+    c, _ = _progress_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    p = c.get("/api/start/progress", headers=AUTH).json()
+    assert p["phase"] == "youtube" and p["error"] == "quota gone" and p["fallback"] is True
+
+
+def test_start_progress_records_missing_camera(tmp_path, config, streamer, discovery, yt):
+    c, _ = _progress_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "GONE", "quality": "high"}, headers=AUTH)
+    p = c.get("/api/start/progress", headers=AUTH).json()
+    assert p["phase"] == "camera" and "Camera not found" in p["error"]
+
+
+def test_second_start_while_first_in_flight_is_refused_without_clobbering_progress(tmp_path, config, streamer, discovery, yt):
+    c, progress = _progress_client(tmp_path, config, streamer, discovery, yt)
+    progress.update(in_flight=True, phase="youtube")
+    r = c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    assert r.status_code == 409 and progress["phase"] == "youtube"
+    streamer.start.assert_not_called()

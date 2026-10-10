@@ -25,6 +25,11 @@ Do this once for the stake. Both appliances share the same OAuth client.
    the ward's YouTube account. Google will say the app isn't verified: choose
    **Advanced → Go to (app name)**. Pick the ward's channel if asked.
 
+Chat and comments: the API can't turn these off per broadcast. For each ward channel, in
+YouTube Studio → Settings → Community → Defaults, set comments to **Disable comments**, and
+turn live chat off in the channel's live-stream defaults (Studio → Go live → stream settings)
+so new broadcasts inherit it. Verify on the first broadcast; Studio moves these menus around.
+
 Quota: the default 10,000 units/day covers about 8 wards streaming weekly. Check
 APIs & Services → YouTube Data API v3 → Quotas after the first Sunday.
 

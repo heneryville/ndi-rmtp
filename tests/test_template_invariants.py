@@ -153,3 +153,12 @@ def test_state_change_repolls_youtube():
     script = _script_source(_template_source())
     m = re.search(r'if \(data\.state !== _prevState\) \{(.*?)\n        \}', script, re.S)
     assert m and "pollYouTube" in m.group(1)
+
+
+def test_start_narrates_progress():
+    html = _template_source()
+    script = _script_source(html)
+    assert 'id="golive"' in html and 'id="golive-steps"' in html
+    assert "/api/start/progress" in script
+    # The Start button must lock while a start is in flight, or a second click 409s.
+    assert "gl.startBtn.disabled = true" in script

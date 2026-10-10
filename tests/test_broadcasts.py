@@ -377,3 +377,9 @@ async def test_prepare_never_reuses_another_wards_broadcast_on_a_shared_stream(s
     client.lists["active"] = [other]
     assert (await mgr.prepare("W")).broadcast_id == "new1"
     assert client.completed == []  # recent, so not ours to end either
+
+
+async def test_prepared_says_whether_it_reused(setup):
+    mgr, client, _ = setup
+    assert (await mgr.prepare("W")).reused is False
+    assert (await mgr.prepare("W")).reused is True

@@ -95,7 +95,7 @@ Broadcast fields on insert:
 - `contentDetails.enableAutoStop`: `false` — an auto-restart backoff (up to 60 s) must not end the broadcast
 - `contentDetails.monitorStream.enableMonitorStream`: `false` (skip the testing state)
 - `contentDetails.latencyPreference`: `normal` (tolerates jitter; see CLAUDE.md)
-- `contentDetails.enableDvr`: `true`
+- `contentDetails.enableDvr`: `false`, `enableClosedCaptions`: `false` (fewest viewer features; chat and comments have no API switch, so set them off in the channel defaults)
 
 ### `broadcasts.py` — `BroadcastManager`
 

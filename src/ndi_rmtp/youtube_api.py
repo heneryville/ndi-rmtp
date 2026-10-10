@@ -138,7 +138,9 @@ class YouTubeClient:
                 "enableAutoStop": False,
                 "monitorStream": {"enableMonitorStream": False},
                 "latencyPreference": "normal",
-                "enableDvr": True,
+                # As few viewer features as possible; chat and comments have no API switch.
+                "enableDvr": False,
+                "enableClosedCaptions": False,
             },
         })
         return Broadcast.from_api(data)

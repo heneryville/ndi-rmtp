@@ -124,6 +124,7 @@
     // Cycle the YouTube liveness states so both branches of the UI (the green
     // "Live on YouTube" pill and its complement, the help card) are reachable
     // without a real channel. `?yt=<state>` pins one.
+    if (u.startsWith("/api/start/progress")) return { status: 200, json: mock.progress || { steps: [], done: {} } };
     if (u.startsWith("/api/youtube")) {
       const pinned = new URLSearchParams(location.search).get("yt");
       // `?yt=api` fakes a ward connected through OAuth.
@@ -151,6 +152,24 @@
     }
     if (u.startsWith("/api/start") && method === "POST") {
       if (mock.state !== "IDLE" && mock.state !== "ERROR") return { status: 409, json: { detail: "stream already running" } };
+      // Mimic the real handler: camera, then (API mode) ~2 s creating the broadcast, then the encoder.
+      const api = new URLSearchParams(location.search).get("yt") === "api" && !(formBody && formBody.get("skip_youtube"));
+      const steps = api ? ["camera", "youtube", "encoder", "video", "live"] : ["camera", "encoder", "video"];
+      mock.progress = { phase: "camera", steps, done: {}, error: null, fallback: false, watch_url: null };
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      await wait(500); mock.progress.done.camera = "Found " + mock.source;
+      if (api) {
+        mock.progress.phase = "youtube"; await wait(2000);
+        // `&fail=youtube` exercises the failure card and its fallback button.
+        if (new URLSearchParams(location.search).get("fail") === "youtube") {
+          Object.assign(mock.progress, { error: "The appliance has used up today's YouTube quota. Use Start without YouTube setup.", fallback: true });
+          return { status: 424, json: { detail: mock.progress.error } };
+        }
+        mock.progress.done.youtube = "Created today's broadcast";
+        mock.progress.watch_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+      }
+      mock.progress.phase = "encoder"; await wait(400);
+      mock.progress.done.encoder = "Encoder running"; mock.progress.phase = "video";
       mock.state = "STARTING";
       setTimeout(() => { mock.state = "STREAMING"; mock.started_at = Date.now(); }, 1500);
       return { status: 200, json: { ok: true } };

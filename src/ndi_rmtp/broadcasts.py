@@ -42,6 +42,7 @@ class Prepared:
     broadcast_id: str
     stream_key: str
     watch_url: str
+    reused: bool = False
 
 
 def _utcnow() -> datetime:
@@ -142,6 +143,7 @@ class BroadcastManager:
             raise ReauthRequired(ward)
         stream_key = w.yt_stream_key or await self._client.get_stream_key(ward, w.yt_stream_id)
         reuse = await self._recorded(ward)
+        created = False
         for status in ("active", "upcoming") if reuse is None else ():
             for b in await self._client.list_broadcasts(ward, status):
                 if not self._is_ours_on(b, ward, w.yt_stream_id):
@@ -159,6 +161,7 @@ class BroadcastManager:
                 except YouTubeError as e:
                     logger.warning("couldn't clear stale broadcast %s for %r: %s", b.id, ward, e)
         if reuse is None:
+            created = True
             reuse = await self._client.create_broadcast(
                 ward, title=broadcast_title(ward, self._today()),
                 description=f"{_description_prefix(ward)}\n\n{MARKER_LINE}",
@@ -170,7 +173,7 @@ class BroadcastManager:
         self._manual.discard(ward)
         self.started_ward = ward
         self._status_cache.pop(ward, None)
-        return Prepared(reuse.id, stream_key, reuse.watch_url)
+        return Prepared(reuse.id, stream_key, reuse.watch_url, reused=not created)
 
     async def finish(self, ward: str) -> str | None:
         if self.started_ward == ward:

@@ -600,3 +600,34 @@ body.setup-page { padding-bottom: 1.5rem; }
 .stream-list li:last-child { border-bottom: 0; padding-bottom: 0; }
 .stream-list a { color: inherit; flex: 1 1 100%; }
 .stream-list .hint { flex: 1 1 auto; }
+
+/* Going-live narration */
+.golive { position: relative; overflow: hidden; }
+.golive-bar { position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--border); }
+.golive-bar span { display: block; height: 100%; width: 0; background: var(--primary); transition: width .4s ease; }
+.golive[data-result="live"] .golive-bar span { background: #22c55e; }
+.golive[data-result="failed"] .golive-bar span { background: var(--danger); }
+.golive-head { display: flex; align-items: baseline; justify-content: space-between; }
+.golive-head h2 { margin: 0; }
+.golive[data-result="live"] .golive-head h2 { color: #4ade80; }
+.golive[data-result="failed"] .golive-head h2 { color: #f87171; }
+.golive-timer { font-family: ui-monospace, Menlo, monospace; color: var(--muted); font-size: .85rem; }
+.golive-steps { list-style: none; margin: .9rem 0 0; padding: 0; display: grid; gap: .55rem; }
+.gl-step { display: grid; grid-template-columns: 1.4rem 10.5rem 1fr; align-items: center; gap: .5rem; }
+.gl-label { font-weight: 600; }
+.gl-detail { color: var(--muted); font-size: .88rem; }
+.gl-pending { opacity: .45; }
+.gl-icon { width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 2px solid var(--slate-3);
+  display: inline-flex; align-items: center; justify-content: center; font-size: .7rem; line-height: 1; }
+.gl-active .gl-icon { border-color: var(--primary); border-top-color: transparent; animation: gl-spin .8s linear infinite; }
+.gl-active .gl-detail { color: var(--text); }
+.gl-done .gl-icon { border-color: #22c55e; background: #22c55e; color: #052e16; }
+.gl-done .gl-icon::after { content: "✓"; font-weight: 700; }
+.gl-failed .gl-icon { border-color: var(--danger); background: var(--danger); color: #fff; }
+.gl-failed .gl-icon::after { content: "✕"; font-weight: 700; }
+.gl-failed .gl-detail { color: #fca5a5; }
+.golive-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.golive-actions:not(:has(:not([hidden]))) { display: none; }
+@keyframes gl-spin { to { transform: rotate(360deg); } }
+@media (max-width: 520px) { .gl-step { grid-template-columns: 1.4rem 1fr; } .gl-detail { grid-column: 2; } }
+@media (prefers-reduced-motion: reduce) { .gl-active .gl-icon { animation: none; } .golive-bar span { transition: none; } }

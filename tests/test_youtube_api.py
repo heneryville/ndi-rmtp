@@ -43,7 +43,7 @@ async def test_create_broadcast_sends_required_fields():
     cd = body["contentDetails"]
     assert cd["enableAutoStart"] is True and cd["enableAutoStop"] is False
     assert cd["monitorStream"]["enableMonitorStream"] is False
-    assert cd["latencyPreference"] == "normal" and cd["enableDvr"] is True
+    assert cd["latencyPreference"] == "normal"
     assert b.id == "b1" and b.is_ours and b.watch_url == "https://www.youtube.com/watch?v=b1"
 
 
@@ -151,3 +151,15 @@ async def test_find_stream_by_key_pages_and_matches():
 async def test_find_stream_by_key_none_when_absent():
     h = lambda r: httpx.Response(200, json={"items": []})
     assert await _client(h).find_stream_by_key("W", "k") is None
+
+
+async def test_broadcast_switches_off_optional_features():
+    # Fewest features possible: no DVR rewind, no caption ingest. Chat/comments aren't API-controllable.
+    seen = {}
+    def handler(req):
+        seen["cd"] = json.loads(req.content)["contentDetails"]
+        return httpx.Response(200, json=_bc())
+    await _client(handler).create_broadcast("W", title="T", description="D", privacy="public",
+                                            start=datetime(2026, 10, 11, 16, tzinfo=timezone.utc))
+    assert seen["cd"]["enableDvr"] is False
+    assert seen["cd"]["enableClosedCaptions"] is False

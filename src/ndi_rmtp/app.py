@@ -104,6 +104,16 @@ def build_app(
             task.cancel()
 
     app = FastAPI(title="ndi-rmtp", lifespan=lifespan)
+    # What /api/start is doing right now, so the page can narrate a start that takes seconds.
+    progress: dict = {"phase": None, "steps": [], "done": {}, "error": None, "fallback": False, "watch_url": None}
+    app.state.start_progress = progress
+
+    def _progress_reset(steps: list[str]) -> None:
+        progress.update(phase=None, steps=steps, done={}, error=None, fallback=False, watch_url=None)
+
+    def _progress_fail(message: str, fallback: bool = False) -> str:
+        progress.update(error=message, fallback=fallback)
+        return message
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
     liveness = LivenessChecker()
 
@@ -396,50 +406,64 @@ def build_app(
         # "MACHINE (Source)") causes NDI to fail to connect — the subprocess
         # then hangs producing no stderr output. Send the discovered address
         # instead, falling back to the name only if discovery has no address.
-        sources = await discovery.list()
-        matched = next((s for s in sources if s.name == source), None)
-        if matched is None:
-            raise HTTPException(
-                status_code=409,
-                detail="Camera not found on the network. Make sure it is powered on, then wait a moment and try again.",
-            )
-
-        # The broadcast must exist before the encoder connects or YouTube parks it in "Preparing stream".
-        stream_key, watch_url = active.key, None
         yt_ward = _yt_ward(cfg, active.name)
-        if yt_ward is not None:
-            if skip_youtube:
+        use_api = yt_ward is not None and not skip_youtube
+        if progress.get("in_flight"):
+            raise HTTPException(status_code=409, detail="Already starting — hang on a few seconds.")
+        _progress_reset(["camera", "youtube", "encoder", "video", "live"] if use_api else ["camera", "encoder", "video"])
+        progress["in_flight"] = True
+        try:
+            progress["phase"] = "camera"
+            sources = await discovery.list()
+            matched = next((s for s in sources if s.name == source), None)
+            if matched is None:
+                raise HTTPException(status_code=409, detail=_progress_fail(
+                    "Camera not found on the network. Make sure it is powered on, then wait a moment and try again."))
+            progress["done"]["camera"] = f"Found {source}"
+
+            # The broadcast must exist before the encoder connects or YouTube parks it in "Preparing stream".
+            stream_key, watch_url = active.key, None
+            if yt_ward is not None and skip_youtube:
                 # Studio's own broadcast listens on the pasted key, so prefer it over the API stream.
                 stream_key = active.key or yt_ward.yt_stream_key
                 youtube_services.manager.mark_manual(active.name)
-            else:
+            elif use_api:
+                progress["phase"] = "youtube"
                 try:
                     prepared = await youtube_services.manager.prepare(active.name)
                 except PrepareError as e:
-                    raise HTTPException(status_code=424, detail=str(e))
+                    raise HTTPException(status_code=424, detail=_progress_fail(str(e), fallback=True))
                 stream_key, watch_url = prepared.stream_key, prepared.watch_url
-        if not stream_key or stream_key.startswith("REPLACE_WITH"):
-            raise HTTPException(
-                status_code=400,
-                detail="No ward is selected or the selected ward isn't set up correctly. Please contact your Stake Technology Specialist.",
-            )
+                progress["done"]["youtube"] = "Reusing today's broadcast" if prepared.reused else "Created today's broadcast"
+                progress["watch_url"] = watch_url
+            if not stream_key or stream_key.startswith("REPLACE_WITH"):
+                raise HTTPException(status_code=400, detail=_progress_fail(
+                    "No ward is selected or the selected ward isn't set up correctly. Please contact your Stake Technology Specialist."))
 
-        # Persist the friendly name so the UI restores the selection across restarts.
-        cfg.stream.last_source = source
-        cfg.stream.quality = quality
-        cfg.save(config_path)
+            # Persist the friendly name so the UI restores the selection across restarts.
+            cfg.stream.last_source = source
+            cfg.stream.quality = quality
+            cfg.save(config_path)
 
-        connect_target = matched.address or matched.name
-
-        try:
-            await streamer.start(
-                source=connect_target,
-                stream_key=stream_key,
-                quality=quality,
-            )
-        except RuntimeError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            progress["phase"] = "encoder"
+            connect_target = matched.address or matched.name
+            try:
+                await streamer.start(
+                    source=connect_target,
+                    stream_key=stream_key,
+                    quality=quality,
+                )
+            except RuntimeError as e:
+                raise HTTPException(status_code=409, detail=_progress_fail(str(e)))
+            progress["done"]["encoder"] = "Encoder running"
+            progress["phase"] = "video"
+        finally:
+            progress["in_flight"] = False
         return {"ok": True, "watch_url": watch_url}
+
+    @app.get("/api/start/progress", dependencies=[Depends(require_auth)])
+    def api_start_progress():
+        return {k: v for k, v in progress.items() if k != "in_flight"}
 
     @app.post("/api/stop", dependencies=[Depends(require_auth)])
     async def api_stop():

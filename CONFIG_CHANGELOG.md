@@ -14,6 +14,8 @@ often need to trace.
 
 ## South (`config.south.toml`)
 
+- **v6** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)
+  for the YouTube integration. Client ID ends `…apps.googleusercontent.com`; no keys changed.
 - **v5** — 2026-09-13 — Pointed Snow Springs Ward at the Jordan Willows 7th
   key (`…-dew5` → `…-7jt7`); its own key was deleted in YouTube Studio. All
   three non-test South wards now share one key, so they share one channel.
@@ -28,6 +30,8 @@ often need to trace.
 
 ## North (`config.north.toml`)
 
+- **v5** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)
+  for the YouTube integration. Client ID ends `…apps.googleusercontent.com`; no keys changed.
 - **v4** — 2026-09-07 — No config changes. Bumped to stamp the deploy that adds
   the `/camera` PTZ-only page (for wards encoding in OBS). No stream-key changes.
 - **v3** — 2026-08-23 — Rotated Lehi 25th Ward stream key (`…-8zet` → `…-25rj`).

@@ -17,7 +17,7 @@
                               preview placeholder instead.
 #}
 <section class="card {{ ptz_card_class | default('', true) }}"
-         id="ptz-card"
+         id="ptz-card" data-ptz-mode="presets"
          {#- default(true) without the second argument on purpose: Jinja's
              default(x, boolean=true) substitutes for any FALSY value, which
              swallowed camera.html's explicit `false` and hid the card on the
@@ -35,6 +35,13 @@
     <img id="ptz-preview" class="ptz-preview" alt="" hidden>
     <div class="ptz-preview-placeholder" id="ptz-placeholder">Waiting for camera…</div>
     <div class="sacrament-overlay" aria-hidden="true">SACRAMENT MODE</div>
+  </div>
+
+  {# Phone-only (CSS hides it at >=820px): shows presets or the d-pad in the
+     same slot, so the d-pad never scrolls the preview off screen. #}
+  <div class="ptz-mode" role="group" aria-label="Camera controls">
+    <button type="button" data-ptz-mode="presets" aria-pressed="true">Presets</button>
+    <button type="button" data-ptz-mode="move" aria-pressed="false">Move</button>
   </div>
 
   {# Rendered server-side so the presets are usable on first paint, before

@@ -748,3 +748,10 @@ def test_ptz_nudge_stops_even_if_interrupted(tmp_path, streamer, discovery):
             client.post("/api/ptz/nudge", data={"pan": "0.3"},
                         headers=_basic("admin", "hunter2"))
     assert ptz.pan_tilt.await_args_list[-1] == call(0.0, 0.0)
+
+
+def test_camera_card_renders_phone_mode_switch(client):
+    """The Presets / Move switch lives in the shared partial, defaulting to presets."""
+    r = client.get("/camera", headers=_basic("admin", "hunter2"))
+    assert 'data-ptz-mode="presets"' in r.text
+    assert 'class="ptz-mode"' in r.text

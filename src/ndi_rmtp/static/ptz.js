@@ -109,6 +109,25 @@
     postForm(`/api/ptz/preset/${btn.dataset.slot}`, { speed: btn.dataset.speed });
   });
 
+  // ---- Presets / Move switch (phone layout only; CSS hides it on desktop) --
+
+  const MODE_KEY = "ptz-mode";
+  function setPtzMode(mode) {
+    card.dataset.ptzMode = mode;
+    for (const b of card.querySelectorAll(".ptz-mode button")) {
+      b.setAttribute("aria-pressed", String(b.dataset.ptzMode === mode));
+    }
+    // The d-pad lives inside a <details>; a closed one would hide it.
+    if (mode === "move") card.querySelector(".ptz-manual").open = true;
+    try { localStorage.setItem(MODE_KEY, mode); } catch (_) { /* private mode */ }
+  }
+  for (const b of card.querySelectorAll(".ptz-mode button")) {
+    b.addEventListener("click", () => setPtzMode(b.dataset.ptzMode));
+  }
+  try {
+    if (localStorage.getItem(MODE_KEY) === "move") setPtzMode("move");
+  } catch (_) { /* private mode */ }
+
   // ---- Manual pan / tilt / zoom ------------------------------------------
 
   // NDI PTZ motion is continuous: a non-zero speed starts the camera moving

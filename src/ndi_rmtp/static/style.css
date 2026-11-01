@@ -336,6 +336,31 @@ body[data-sacrament="true"] .sacrament-overlay { display: flex; }
   font-size: 0.9rem;
 }
 
+/* Phone-only Presets / Move switch; the two share one slot under the preview. */
+.ptz-mode {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 3px;
+  margin: 0 0 0.75rem; padding: 3px;
+  background: var(--slate); border: 1px solid var(--slate-2); border-radius: 8px;
+}
+.ptz-mode button {
+  background: transparent; color: var(--muted); border: 0; border-radius: 6px;
+  min-height: 40px; font-size: 0.95rem; cursor: pointer;
+  touch-action: manipulation;
+}
+.ptz-mode button[aria-pressed="true"] { background: var(--slate-2); color: var(--text); font-weight: 600; }
+@media (max-width: 819px) {
+  #ptz-card[data-ptz-mode="presets"] .ptz-manual { display: none; }
+  #ptz-card[data-ptz-mode="move"] #presets-grid { display: none; }
+  /* ptz.js opens the <details> in Move mode; the summary would just be noise. */
+  #ptz-card .ptz-manual summary { display: none; }
+  #ptz-card .ptz-manual-body { padding-top: 0; }
+  /* Sized so zoom fits beside the d-pad at 375px instead of wrapping under the action bar. */
+  #ptz-card .ptz-manual-body { gap: 0.75rem; }
+  #ptz-card .ptz-arrow, #ptz-card .ptz-stop { width: 3.5rem; height: 3.5rem; }
+  #ptz-card .ptz-zoom-btn { padding: 0 0.7rem; }
+}
+@media (min-width: 820px) { .ptz-mode { display: none; } }
+
 /* -------------------------------------------------------------------------
  * Status / logs
  * ----------------------------------------------------------------------- */

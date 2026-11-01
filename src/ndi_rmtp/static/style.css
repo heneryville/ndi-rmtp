@@ -417,6 +417,14 @@ body[data-state="IDLE"] #start-btn,
 body[data-state="ERROR"] #start-btn { display: inline-flex; }
 body[data-state="ERROR"] #start-btn::before { content: "↻ "; }
 
+/* YouTube flow: Next on ward selection, nothing during sign-in, Start on the stream pick. */
+#next-btn { background: var(--primary); }
+#next-btn:hover { background: var(--primary-2); }
+body[data-flow="yt"][data-step="ward"] #start-btn,
+body[data-flow="yt"][data-step="connect"] #start-btn { display: none; }
+body[data-flow="yt"][data-step="ward"][data-state="IDLE"] #next-btn,
+body[data-flow="yt"][data-step="ward"][data-state="ERROR"] #next-btn { display: inline-flex; }
+
 body[data-state="STARTING"] #stop-btn,
 body[data-state="STREAMING"] #stop-btn,
 body[data-state="STOPPING"] #stop-btn { display: inline-flex; }
@@ -631,3 +639,30 @@ body.setup-page { padding-bottom: 1.5rem; }
 @keyframes gl-spin { to { transform: rotate(360deg); } }
 @media (max-width: 520px) { .gl-step { grid-template-columns: 1.4rem 1fr; } .gl-detail { grid-column: 2; } }
 @media (prefers-reduced-motion: reduce) { .gl-active .gl-icon { animation: none; } .golive-bar span { transition: none; } }
+
+/* -------------------------------------------------------------------------
+ * Stream page steps: ward → connect YouTube or pick a stream → live
+ * ----------------------------------------------------------------------- */
+body:not([data-step="ward"]) .step-ward,
+body:not([data-step="connect"]) .step-connect,
+body:not([data-step="broadcast"]) .step-broadcast,
+body[data-flow="yt"] .plain-only { display: none !important; }
+.step-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.85rem 0 0.5rem; }
+.step-back { margin-top: 0.85rem; }
+#connect-code { margin-top: 0.75rem; }
+#connect-value { font-size: 1.4rem; letter-spacing: .1em; }
+#pick-note { margin: 0 0 0.75rem; }
+.pick-row {
+  display: flex; align-items: flex-start; gap: 0.65rem; cursor: pointer;
+  padding: 0.7rem 0.75rem; margin: 0 0 0.5rem;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
+}
+.pick-row:has(input[type="radio"]:checked) { border-color: var(--primary); }
+.pick-row input[type="radio"] { width: auto; min-height: 0; margin: 0.2rem 0 0; accent-color: var(--primary); }
+.pick-main { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; min-width: 0; }
+.pick-title { font-weight: 600; overflow-wrap: anywhere; }
+.pick-main .hint { margin-top: 0; }
+#pick-title { margin-top: 0.35rem; }
+.yt-code a, .step-connect .hint a { color: #93c5fd; }
+#connect-code p { font-size: 0.95rem; margin: 0 0 0.35rem; }
+.step-actions .step-back { margin-top: 0; }

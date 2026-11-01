@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import date
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -14,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import youtube
-from .broadcasts import PrepareError, YouTubeServices
+from .broadcasts import PrepareError, YouTubeServices, broadcast_title
 from .auth import make_auth_dependency
 from .config import CREDENTIALS_LOCK, PRIVACY_CHOICES, Config, Credentials, credentials_path_for, update_ward_credentials
 from .ndi import NDIDiscovery
@@ -153,6 +154,8 @@ def build_app(
         cfg = get_config()
         ward = cfg.stream.active()
         channel_id = ward.channel_id if ward else ""
+        youtube_enabled = youtube_services is not None and cfg.youtube.enabled
+        creds = Credentials.load(credentials_path_for(config_path)) if youtube_enabled else None
         return templates.TemplateResponse(
             request,
             "index.html",
@@ -167,7 +170,13 @@ def build_app(
                     else YOUTUBE_STUDIO_URL
                 ),
                 "has_channel_id": youtube.valid_channel_id(channel_id),
-                "youtube_enabled": youtube_services is not None and cfg.youtube.enabled,
+                "youtube_enabled": youtube_enabled,
+                # Lets Next pick the connect or broadcast screen without a round-trip.
+                "wards_yt": {
+                    w.name: {"connected": creds.for_ward(w.name).yt_connected,
+                             "needs_reconnect": creds.for_ward(w.name).yt_needs_reconnect}
+                    for w in cfg.stream.wards
+                } if creds else {},
             },
         )
 
@@ -301,6 +310,19 @@ def build_app(
         update_ward_credentials(credentials_path_for(config_path), ward, privacy=privacy)
         return {"ok": True}
 
+    @app.get("/api/youtube/broadcasts", dependencies=[Depends(require_auth)])
+    async def api_youtube_broadcasts(ward: str):
+        cfg = _require_youtube_ward(ward)
+        wc = _yt_ward(cfg, ward)
+        if wc is None or not wc.yt_connected:
+            raise HTTPException(status_code=409, detail="This ward isn't connected to YouTube.")
+        try:
+            rows = await youtube_services.manager.choices(ward)
+        except _YT_FAILURES as e:
+            raise HTTPException(status_code=502, detail=f"Couldn't load this ward's YouTube streams ({e}).")
+        return {"channel_title": wc.yt_channel_title, "default_title": broadcast_title(ward, date.today()),
+                "broadcasts": rows}
+
     @app.get("/streams", response_class=HTMLResponse, dependencies=[Depends(require_auth)])
     def streams_page(request: Request):
         cfg = get_config()
@@ -389,6 +411,8 @@ def build_app(
         source: str = Form(...),
         quality: str = Form(...),
         skip_youtube: bool = Form(False),
+        broadcast_id: str = Form(""),
+        title: str = Form(""),
     ):
         cfg = get_config()
         active = cfg.stream.active()
@@ -430,11 +454,12 @@ def build_app(
             elif use_api:
                 progress["phase"] = "youtube"
                 try:
-                    prepared = await youtube_services.manager.prepare(active.name)
+                    prepared = await youtube_services.manager.prepare(active.name, broadcast_id=broadcast_id, title=title)
                 except PrepareError as e:
                     raise HTTPException(status_code=424, detail=_progress_fail(str(e), fallback=True))
                 stream_key, watch_url = prepared.stream_key, prepared.watch_url
-                progress["done"]["youtube"] = "Reusing today's broadcast" if prepared.reused else "Created today's broadcast"
+                progress["done"]["youtube"] = "Using the picked broadcast" if broadcast_id else (
+                    "Reusing today's broadcast" if prepared.reused else "Created the broadcast")
                 progress["watch_url"] = watch_url
             if not stream_key or stream_key.startswith("REPLACE_WITH"):
                 raise HTTPException(status_code=400, detail=_progress_fail(

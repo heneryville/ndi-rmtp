@@ -54,8 +54,9 @@ def _description_prefix(ward: str) -> str:
 
 
 def broadcast_title(ward: str, day: date) -> str:
-    suffix = f" Sacrament Meeting — {day:%b} {day.day}, {day.year}"
-    return ward[: TITLE_MAX - len(suffix)] + suffix
+    suffix = f" Sacrament - {day:%b} {day.day}, {day.year}"
+    name = ward.removesuffix(" Ward")
+    return name[: TITLE_MAX - len(suffix)] + suffix
 
 
 class BroadcastManager:
@@ -72,6 +73,8 @@ class BroadcastManager:
         self._clock = clock
         self._locks: dict[str, asyncio.Lock] = {}
         self._active: dict[str, str] = {}
+        # Picked broadcasts made in Studio without auto-start; status() pushes them live.
+        self._go_live: set[str] = set()
         # The ward whose stream is running, so Stop ends it even if the selector changed.
         self.started_ward: str | None = None
         self._manual: set[str] = set()
@@ -105,11 +108,14 @@ class BroadcastManager:
     def _recent(self, b: Broadcast) -> bool:
         return b.scheduled_start is not None and self._now() - b.scheduled_start < REUSE_WINDOW
 
-    async def prepare(self, ward: str) -> Prepared:
+    async def prepare(self, ward: str, broadcast_id: str = "", title: str = "") -> Prepared:
+        """Broadcast for this Start: the picked one, a new one titled `title`, or today's (reused or new)."""
         lock = self._locks.setdefault(ward, asyncio.Lock())
         async with lock:
             try:
-                return await self._prepare(ward)
+                if broadcast_id:
+                    return await self._prepare_picked(ward, broadcast_id)
+                return await self._prepare(ward, title=title.strip()[:TITLE_MAX])
             except ReauthRequired:
                 raise PrepareError("This ward needs to reconnect YouTube on the Ward setup page.")
             except YouTubeError as e:
@@ -137,19 +143,62 @@ class BroadcastManager:
             return b
         return None
 
-    async def _prepare(self, ward: str) -> Prepared:
+    def _other_wards(self, b: Broadcast, ward: str) -> bool:
+        return b.is_ours and not b.description.startswith(_description_prefix(ward))
+
+    async def choices(self, ward: str) -> list[dict]:
+        """Scheduled or running broadcasts this ward could stream into, soonest first."""
+        rows = []
+        for status in ("active", "upcoming"):
+            for b in await self._client.list_broadcasts(ward, status):
+                if self._other_wards(b, ward) or b.life_cycle_status not in _OPEN_STATES:
+                    continue
+                rows.append({
+                    "id": b.id, "title": b.title, "status": b.life_cycle_status, "privacy": b.privacy,
+                    "scheduled_start": b.scheduled_start.isoformat() if b.scheduled_start else None,
+                    "watch_url": b.watch_url,
+                })
+        rows.sort(key=lambda r: r["scheduled_start"] or "")
+        return rows
+
+    async def _prepare_picked(self, ward: str, broadcast_id: str) -> Prepared:
+        w = self._ward(ward)
+        if not w.yt_connected:
+            raise ReauthRequired(ward)
+        b = await self._client.get_broadcast(ward, broadcast_id)
+        if b is None or b.life_cycle_status not in _OPEN_STATES:
+            raise PrepareError("That broadcast has ended or was deleted on YouTube. Pick another or make a new one.")
+        if self._other_wards(b, ward):
+            raise PrepareError("That broadcast belongs to another ward. Pick another or make a new one.")
+        if b.bound_stream_id != w.yt_stream_id:
+            if b.life_cycle_status in ("testStarting", "testing", "liveStarting", "live"):
+                raise PrepareError("That broadcast is already live from another encoder. Pick another or make a new one.")
+            await self._client.bind(ward, b.id, w.yt_stream_id)
+        stream_key = w.yt_stream_key or await self._client.get_stream_key(ward, w.yt_stream_id)
+        if not b.auto_start:
+            self._go_live.add(b.id)
+        self._active[ward] = b.id
+        self._manual.discard(ward)
+        self.started_ward = ward
+        self._status_cache.pop(ward, None)
+        logger.info("using picked broadcast %s for %r", b.id, ward)
+        return Prepared(b.id, stream_key, b.watch_url, reused=True)
+
+    async def _prepare(self, ward: str, title: str = "") -> Prepared:
         w = self._ward(ward)
         if not w.yt_connected:
             raise ReauthRequired(ward)
         stream_key = w.yt_stream_key or await self._client.get_stream_key(ward, w.yt_stream_id)
-        reuse = await self._recorded(ward)
+        # An explicit title is a request for a brand-new broadcast, never a reuse.
+        reuse = None if title else await self._recorded(ward)
         created = False
         for status in ("active", "upcoming") if reuse is None else ():
             for b in await self._client.list_broadcasts(ward, status):
                 if not self._is_ours_on(b, ward, w.yt_stream_id):
                     continue
                 if self._recent(b):
-                    reuse = reuse or b
+                    if not title:
+                        reuse = reuse or b
                     continue
                 # Stale leftovers stay bound to the reusable stream and could auto-start; clear them.
                 try:
@@ -163,7 +212,7 @@ class BroadcastManager:
         if reuse is None:
             created = True
             reuse = await self._client.create_broadcast(
-                ward, title=broadcast_title(ward, self._today()),
+                ward, title=title or broadcast_title(ward, self._today()),
                 description=f"{_description_prefix(ward)}\n\n{MARKER_LINE}",
                 privacy=w.privacy, start=self._now(),
             )
@@ -183,6 +232,7 @@ class BroadcastManager:
             return None
         try:
             bid = self._active.pop(ward, None)
+            self._go_live.discard(bid)
             if bid is None:
                 stream_id = self._ward(ward).yt_stream_id
                 live = [b for b in await self._client.list_broadcasts(ward, "active") if self._is_ours_on(b, ward, stream_id)]
@@ -216,11 +266,22 @@ class BroadcastManager:
                 b = await self._client.get_broadcast(ward, bid)
                 if b:
                     data["state"], data["watch_url"] = b.life_cycle_status, b.watch_url
+                    if bid in self._go_live and b.life_cycle_status == "ready":
+                        await self._push_live(ward, bid)
             except (YouTubeError, httpx.HTTPError, ReauthRequired, AuthError) as e:
                 data["state"] = "unavailable"
                 logger.info("status check for %r failed: %s", ward, e)
         self._status_cache[ward] = (self._clock(), data)
         return data
+
+    async def _push_live(self, ward: str, bid: str) -> None:
+        try:
+            await self._client.transition(ward, bid, "live")
+            self._go_live.discard(bid)
+            logger.info("transitioned picked broadcast %s live for %r", bid, ward)
+        except YouTubeError as e:
+            # Fails until YouTube sees the encoder's data; the next status poll retries.
+            logger.info("broadcast %s not ready to go live yet: %s", bid, e)
 
     def _expired(self, b: Broadcast) -> bool:
         if b.life_cycle_status == "complete":

@@ -569,7 +569,7 @@ def _yt_client(tmp_path, config, streamer, discovery, yt, *, enabled=True, linke
 
 def test_start_prepares_broadcast_before_spawning(tmp_path, config, streamer, discovery, yt):
     order = []
-    yt.manager.prepare.side_effect = lambda w: order.append("prepare") or Prepared("b1", "api-key", "u")
+    yt.manager.prepare.side_effect = lambda w, **kw: order.append("prepare") or Prepared("b1", "api-key", "u")
     streamer.start.side_effect = lambda **kw: order.append("start")
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
     r = c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
@@ -786,7 +786,7 @@ def _progress_client(tmp_path, config, streamer, discovery, yt, **kw):
 def test_start_progress_reports_each_phase_in_order(tmp_path, config, streamer, discovery, yt):
     seen = []
     c, progress = _progress_client(tmp_path, config, streamer, discovery, yt)
-    yt.manager.prepare.side_effect = lambda w: seen.append(dict(progress)) or Prepared("b1", "api-key", "u", reused=True)
+    yt.manager.prepare.side_effect = lambda w, **kw: seen.append(dict(progress)) or Prepared("b1", "api-key", "u", reused=True)
     streamer.start.side_effect = lambda **kw: seen.append(dict(progress))
     c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
     assert [s["phase"] for s in seen] == ["youtube", "encoder"]
@@ -825,3 +825,35 @@ def test_second_start_while_first_in_flight_is_refused_without_clobbering_progre
     r = c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
     assert r.status_code == 409 and progress["phase"] == "youtube"
     streamer.start.assert_not_called()
+
+
+def test_start_passes_picked_broadcast_and_title(tmp_path, config, streamer, discovery, yt):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high", "broadcast_id": "b9"}, headers=AUTH)
+    assert yt.manager.prepare.call_args.kwargs == {"broadcast_id": "b9", "title": ""}
+    assert c.get("/api/start/progress", headers=AUTH).json()["done"]["youtube"] == "Using the picked broadcast"
+
+
+def test_broadcasts_api_lists_choices_and_default_title(tmp_path, config, streamer, discovery, yt):
+    yt.manager.choices = AsyncMock(return_value=[{"id": "b1", "title": "T"}])
+    c = _yt_client(tmp_path, config, streamer, discovery, yt, yt_channel_title="C")
+    data = c.get("/api/youtube/broadcasts", params={"ward": "Primary"}, headers=AUTH).json()
+    assert data["broadcasts"] == [{"id": "b1", "title": "T"}] and data["channel_title"] == "C"
+    assert data["default_title"].startswith("Primary Sacrament - ")
+
+
+def test_broadcasts_api_refuses_unconnected_ward(tmp_path, config, streamer, discovery, yt):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt, linked=False)
+    assert c.get("/api/youtube/broadcasts", params={"ward": "Primary"}, headers=AUTH).status_code == 409
+
+
+def test_broadcasts_api_youtube_failure_is_502(tmp_path, config, streamer, discovery, yt):
+    yt.manager.choices = AsyncMock(side_effect=YouTubeError("backendError", 500))
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    assert c.get("/api/youtube/broadcasts", params={"ward": "Primary"}, headers=AUTH).status_code == 502
+
+
+def test_index_tells_the_page_which_wards_are_connected(tmp_path, config, streamer, discovery, yt):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    html = c.get("/", headers=AUTH).text
+    assert '"Primary": {"connected": true' in html

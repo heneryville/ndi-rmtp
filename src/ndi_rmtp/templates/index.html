@@ -8,7 +8,8 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/htmx.min.js"></script>
 </head>
-<body data-state="IDLE" data-muted="false" data-sacrament="false">
+<body data-state="IDLE" data-muted="false" data-sacrament="false" data-step="ward"
+      data-flow="{{ 'yt' if youtube_enabled else 'plain' }}">
   <header>
     <h1>NDI → YouTube Relay</h1>
     <!-- Drives the every-2s /api/status poll (htmx). Its visible text is the
@@ -44,9 +45,13 @@
          SETUP PAGE  (visible when body[data-state="IDLE" | "ERROR"])
          Everything the operator needs to configure and start a stream.
          ================================================================= -->
-    <section class="card setup-only">
+    <section class="card setup-only step-ward">
       <h2>Set up stream</h2>
       <form hx-post="/api/start" hx-swap="none" id="start-form">
+        {# Filled by the connect / pick steps; disabled inputs aren't submitted. #}
+        <input type="hidden" name="skip_youtube" disabled>
+        <input type="hidden" name="broadcast_id" disabled>
+        <input type="hidden" name="title" disabled>
         <label>NDI Source
           <select name="source"
                   hx-get="/api/sources"
@@ -109,7 +114,7 @@
        gate: Start is always enabled. `#yt-setup-note` is rewritten by the
        /api/youtube poll; the server-rendered copy is the honest default for
        "we have not checked yet". #}
-    <section class="card setup-only" id="yt-setup-card">
+    <section class="card setup-only plain-only" id="yt-setup-card">
       <h2>YouTube</h2>
       <div class="yt-line">
         <span class="yt-dot" id="yt-setup-dot" aria-hidden="true"></span>
@@ -135,7 +140,7 @@
     </section>
 
     {# Connected wards: the appliance creates the broadcast itself, so no control-room step. #}
-    <section class="card setup-only" id="yt-api-card" hidden>
+    <section class="card setup-only plain-only" id="yt-api-card" hidden>
       <h2>YouTube</h2>
       <div class="yt-line">
         <span class="yt-dot" aria-hidden="true"></span>
@@ -145,6 +150,46 @@
         </div>
       </div>
       <button type="button" class="btn-secondary" id="yt-fallback-btn" hidden>Start without YouTube setup</button>
+    </section>
+
+    {# Step 2: the picked ward has no YouTube sign-in. #}
+    <section class="card setup-only step-connect" id="connect-step">
+      <h2 id="connect-title">Connect YouTube</h2>
+      <p class="yt-sub" id="connect-note">This ward isn't connected to YouTube yet. Connect it once and the
+        appliance will create and end its broadcasts for you.</p>
+      <div class="yt-code" id="connect-code" hidden>
+        <p>On a phone or computer, go to <a id="connect-url" target="_blank" rel="noopener"></a>
+          and enter <strong id="connect-value"></strong></p>
+        <p class="hint">Sign in as this ward's YouTube account and pick its channel. If Google
+          warns the app isn't verified, choose Advanced → Continue. <span id="connect-countdown"></span></p>
+      </div>
+      <div class="step-actions">
+        <button type="button" class="btn-primary" id="connect-btn">Connect YouTube</button>
+        <button type="button" class="btn-secondary" id="connect-skip">Skip — use the stream key</button>
+      </div>
+      <small class="hint">Skip streams with this ward's saved key. Create the broadcast first in the
+        <a id="connect-studio" href="{{ youtube_url }}" target="_blank" rel="noopener">Live Control Room ↗</a>,
+        or YouTube will sit on “Preparing stream”.</small>
+      <button type="button" class="btn-secondary step-back">← Back</button>
+    </section>
+
+    {# Step 3: pick a scheduled or running broadcast, or name a new one. #}
+    <section class="card setup-only step-broadcast" id="pick-step">
+      <h2>Pick the YouTube stream</h2>
+      <p class="yt-sub" id="pick-note">Loading this ward's streams…</p>
+      <div class="pick-list" id="pick-list"></div>
+      <label class="pick-row">
+        <input type="radio" name="pick" value="" id="pick-new">
+        <span class="pick-main">
+          <span class="pick-title">New stream</span>
+          <input type="text" id="pick-title" maxlength="100" autocomplete="off" aria-label="New stream name" placeholder="Leave blank for today's date">
+        </span>
+      </label>
+      <div class="step-actions">
+        <button type="button" class="btn-secondary step-back">← Back</button>
+        <button type="button" class="btn-secondary" id="pick-refresh">Refresh</button>
+        <button type="button" class="btn-secondary" id="pick-skip" hidden>Start without YouTube setup</button>
+      </div>
     </section>
 
     <!-- =====================================================================
@@ -220,6 +265,7 @@
   <!-- Sticky bottom action bar. CSS picks which buttons are visible by state.
        Start is wired via `form=` so it still submits the (DOM-elsewhere) form. -->
   <nav class="action-bar" aria-label="Stream actions">
+    <button type="button" id="next-btn" class="action-primary">Next →</button>
     <button type="submit" form="start-form" id="start-btn" class="action-primary">▶ Start Stream</button>
     <button type="button" id="mute-btn"
             hx-post="/api/mute" hx-vals='{"muted": true}' hx-swap="none">🔇 Mute</button>
@@ -251,7 +297,9 @@
       "preset_slots": {{ config.ptz.presets|map(attribute='slot')|list|tojson }}
     }
   </script>
+  <script type="application/json" id="wards-yt">{{ wards_yt|tojson }}</script>
   <script src="/static/mock.js"></script>
+  <script src="/static/yt-connect.js"></script>
 
   <script>
     // ---- Flash banner -----------------------------------------------------
@@ -364,6 +412,8 @@
         const data = JSON.parse(evt.detail.xhr.responseText);
         _lastUptime = data.uptime_s || 0;
         if (data.state !== _prevState) {
+          // A stream that just ended starts the next one from ward selection.
+          if (["STARTING", "STREAMING", "STOPPING"].includes(_prevState) && ["IDLE", "ERROR"].includes(data.state)) resetSteps();
           _prevState = data.state;
           if (typeof pollYouTube === "function") pollYouTube().then(scheduleYouTube);
         }
@@ -446,7 +496,7 @@
     const ytView    = document.getElementById("yt-setup-view");
     const ytPill    = document.getElementById("yt-live-pill");
     const ytHelp    = document.getElementById("yt-help-card");
-    const ytOpenEls = [document.getElementById("yt-open-setup"),
+    const ytOpenEls = [document.getElementById("yt-open-setup"), document.getElementById("connect-studio"),
                        document.getElementById("yt-open-live")].filter(Boolean);
 
     const YT_COPY = {
@@ -714,6 +764,134 @@
       const r = await fetch("/api/start", { method: "POST", body });
       if (!r.ok) { const d = await r.json().catch(() => ({})); showFlash(d.detail || `Start failed (HTTP ${r.status}).`); }
     });
+
+    // ---- Ward → YouTube sign-in or stream pick → Start --------------------
+    const startForm = document.getElementById("start-form");
+    let WARDS_YT = {};
+    try { WARDS_YT = JSON.parse(document.getElementById("wards-yt").textContent); } catch (_) {}
+    const pick = {
+      list: document.getElementById("pick-list"), note: document.getElementById("pick-note"),
+      newRadio: document.getElementById("pick-new"), title: document.getElementById("pick-title"),
+      skip: document.getElementById("pick-skip"), defaultTitle: "",
+    };
+
+    function setStep(step) { document.body.dataset.step = step; window.scrollTo(0, 0); }
+    function formField(name, value) {
+      const el = startForm.elements[name];
+      el.value = value || ""; el.disabled = !value;
+    }
+    function resetSteps() {
+      ["skip_youtube", "broadcast_id", "title"].forEach(n => formField(n));
+      setStep("ward");
+    }
+    function startWithoutYouTube() {
+      ["broadcast_id", "title"].forEach(n => formField(n));
+      formField("skip_youtube", "true");
+      startForm.requestSubmit();
+    }
+    function currentWard() { return wardSelect ? wardSelect.value : ""; }
+
+    document.getElementById("next-btn").addEventListener("click", () => {
+      const ward = currentWard();
+      if ((WARDS_YT[ward] || {}).connected) { setStep("broadcast"); loadPicks(ward); return; }
+      document.getElementById("connect-title").textContent = `Connect ${ward} to YouTube`;
+      document.getElementById("connect-note").textContent = (WARDS_YT[ward] || {}).needs_reconnect
+        ? "YouTube sign-in for this ward stopped working. Connect again, or skip and stream with the saved key."
+        : "This ward isn't connected to YouTube yet. Connect it once and the appliance will create and end its broadcasts for you.";
+      document.getElementById("connect-code").hidden = true;
+      setStep("connect");
+    });
+    document.querySelectorAll(".step-back").forEach(b => b.addEventListener("click", resetSteps));
+    document.getElementById("connect-skip").addEventListener("click", startWithoutYouTube);
+    pick.skip.addEventListener("click", startWithoutYouTube);
+
+    const connectBtn = document.getElementById("connect-btn");
+    connectBtn.addEventListener("click", async () => {
+      const ward = currentWard();
+      connectBtn.disabled = true;
+      try {
+        const st = await ytConnect(ward, (st) => {
+          document.getElementById("connect-code").hidden = false;
+          document.getElementById("connect-value").textContent = st.user_code;
+          const a = document.getElementById("connect-url");
+          a.href = st.verification_url; a.textContent = st.verification_url.replace(/^https?:\/\//, "");
+          document.getElementById("connect-countdown").textContent = `Code expires in ${Math.ceil(st.expires_in_s / 60)} min.`;
+        });
+        // The ward may have changed while the code was up; only advance for the one that signed in.
+        if (st.state === "connected") {
+          WARDS_YT[ward] = { connected: true, needs_reconnect: false };
+          if (document.body.dataset.step === "connect" && currentWard() === ward) { setStep("broadcast"); loadPicks(ward); }
+        } else {
+          showFlash(st.message || "Sign-in didn't finish. Try again.");
+        }
+      } catch (e) {
+        showFlash(e.message);
+      }
+      document.getElementById("connect-code").hidden = true;
+      connectBtn.disabled = false;
+    });
+
+    const PICK_STATUS = { live: "Live now", liveStarting: "Going live", testing: "Testing", testStarting: "Testing",
+                          ready: "Scheduled", created: "Scheduled" };
+    function pickWhen(iso) {
+      if (!iso) return "";
+      const d = new Date(iso), now = new Date();
+      const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      if (d.toDateString() === now.toDateString()) return `Today ${time}`;
+      return `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
+    }
+
+    async function loadPicks(ward) {
+      pick.list.innerHTML = ""; pick.skip.hidden = true;
+      pick.note.classList.remove("err");
+      pick.note.textContent = "Loading this ward's streams…";
+      let data;
+      try {
+        const r = await fetch(`/api/youtube/broadcasts?ward=${encodeURIComponent(ward)}`);
+        data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+      } catch (e) {
+        pick.note.textContent = e.message; pick.note.classList.add("err"); pick.skip.hidden = false;
+        pick.defaultTitle = ""; pick.newRadio.checked = true; syncPick();
+        return;
+      }
+      if (currentWard() !== ward) return;
+      pick.defaultTitle = data.default_title;
+      if (!pick.title.value || pick.title.dataset.auto === "true") { pick.title.value = data.default_title; pick.title.dataset.auto = "true"; }
+      const rows = data.broadcasts || [];
+      pick.note.textContent = rows.length
+        ? `On ${data.channel_title || "YouTube"}. Pick a stream or make a new one.`
+        : `Nothing is scheduled on ${data.channel_title || "YouTube"}. Name the new stream and start.`;
+      pick.list.innerHTML = rows.map(b => `
+        <label class="pick-row">
+          <input type="radio" name="pick" value="${escapeHtml(b.id)}">
+          <span class="pick-main">
+            <span class="pick-title">${escapeHtml(b.title)}</span>
+            <span class="hint">${escapeHtml([pickWhen(b.scheduled_start), PICK_STATUS[b.status] || b.status, b.privacy].filter(Boolean).join(" · "))}</span>
+          </span>
+        </label>`).join("");
+      // Preselect what's running, else what's scheduled for today, else a new stream.
+      const today = new Date().toDateString();
+      const best = rows.find(b => b.status === "live") ||
+                   rows.find(b => b.scheduled_start && new Date(b.scheduled_start).toDateString() === today);
+      const radio = best && pick.list.querySelector(`input[value="${CSS.escape(best.id)}"]`);
+      (radio || pick.newRadio).checked = true;
+      syncPick();
+    }
+
+    function syncPick() {
+      const chosen = document.querySelector('input[name="pick"]:checked');
+      const id = chosen ? chosen.value : "";
+      formField("skip_youtube");
+      formField("broadcast_id", id);
+      formField("title", id ? "" : (pick.title.value.trim() || pick.defaultTitle));
+    }
+    document.getElementById("pick-step").addEventListener("change", syncPick);
+    pick.title.addEventListener("input", () => { pick.title.dataset.auto = "false"; pick.newRadio.checked = true; syncPick(); });
+    pick.title.addEventListener("focus", () => { pick.newRadio.checked = true; syncPick(); });
+    document.getElementById("pick-refresh").addEventListener("click", () => loadPicks(currentWard()));
+    // A new ward on step 1 gets its own default name.
+    wardSelect?.addEventListener("change", () => { pick.title.value = ""; });
 
     // Convert /api/sources JSON into <option>s on the source <select>
     document.body.addEventListener("htmx:afterRequest", (evt) => {

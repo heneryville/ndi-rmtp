@@ -41,6 +41,16 @@
     last_preset_recall: null,
   };
 
+  // `?yt=api` fakes every ward signed in to YouTube; `?yt=connect` fakes none, with a sign-in that succeeds.
+  const ytParam = params.get("yt");
+  mock.ytConnected = ytParam === "api";
+  const wardsYt = document.getElementById("wards-yt");
+  if (wardsYt && (ytParam === "api" || ytParam === "connect")) {
+    document.body.dataset.flow = "yt";
+    const names = [...document.querySelectorAll("#active-ward-select option")].map(o => o.value);
+    wardsYt.textContent = JSON.stringify(Object.fromEntries(names.map(n => [n, { connected: mock.ytConnected, needs_reconnect: false }])));
+  }
+
   // Visible banner so it's obvious you're in mock mode. Uses normal flow (not
   // position:fixed) so the real page header underneath stays fully readable —
   // this is a dev indicator, not a persistent chrome.
@@ -125,10 +135,29 @@
     // "Live on YouTube" pill and its complement, the help card) are reachable
     // without a real channel. `?yt=<state>` pins one.
     if (u.startsWith("/api/start/progress")) return { status: 200, json: mock.progress || { steps: [], done: {} } };
+    if (u.startsWith("/api/youtube/connect")) {
+      if (method === "POST") mock.connectAt = Date.now() + 6000;
+      const done = mock.connectAt && Date.now() > mock.connectAt;
+      if (done) mock.ytConnected = true;
+      return { status: 200, json: { state: done ? "connected" : "pending", user_code: "MOCK-CODE",
+        verification_url: "https://www.google.com/device", expires_in_s: 1800, message: "" } };
+    }
+    if (u.startsWith("/api/youtube/broadcasts")) {
+      if (params.get("fail") === "picks") return { status: 502, json: { detail: "Couldn't load this ward's YouTube streams (quotaExceeded)." } };
+      const day = (offset, h) => { const d = new Date(); d.setDate(d.getDate() + offset); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+      const ward = (mock.ward || "Ward").replace(/ Ward$/, "");
+      const today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      return { status: 200, json: {
+        channel_title: "Mock Ward Channel", default_title: `${ward} Sacrament - ${today}`,
+        broadcasts: params.get("picks") === "0" ? [] : [
+          { id: "mockToday", title: `${ward} Sacrament - ${today}`, status: "ready", privacy: "unlisted", scheduled_start: day(0, 10), watch_url: "" },
+          { id: "mockConf", title: "Stake Conference", status: "ready", privacy: "public", scheduled_start: day(7, 10), watch_url: "" },
+        ],
+      } };
+    }
     if (u.startsWith("/api/youtube")) {
       const pinned = new URLSearchParams(location.search).get("yt");
-      // `?yt=api` fakes a ward connected through OAuth.
-      if (pinned === "api") {
+      if (mock.ytConnected) {
         const uptime = mock.started_at ? (Date.now() - mock.started_at) / 1000 : 0;
         return { status: 200, json: {
           mode: "api", connected: true, needs_reconnect: false, channel_title: "Mock Ward Channel",
@@ -153,7 +182,7 @@
     if (u.startsWith("/api/start") && method === "POST") {
       if (mock.state !== "IDLE" && mock.state !== "ERROR") return { status: 409, json: { detail: "stream already running" } };
       // Mimic the real handler: camera, then (API mode) ~2 s creating the broadcast, then the encoder.
-      const api = new URLSearchParams(location.search).get("yt") === "api" && !(formBody && formBody.get("skip_youtube"));
+      const api = mock.ytConnected && !(formBody && formBody.get("skip_youtube"));
       const steps = api ? ["camera", "youtube", "encoder", "video", "live"] : ["camera", "encoder", "video"];
       mock.progress = { phase: "camera", steps, done: {}, error: null, fallback: false, watch_url: null };
       const wait = (ms) => new Promise(r => setTimeout(r, ms));
@@ -165,7 +194,7 @@
           Object.assign(mock.progress, { error: "The appliance has used up today's YouTube quota. Use Start without YouTube setup.", fallback: true });
           return { status: 424, json: { detail: mock.progress.error } };
         }
-        mock.progress.done.youtube = "Created today's broadcast";
+        mock.progress.done.youtube = formBody && formBody.get("broadcast_id") ? "Using the picked broadcast" : "Created the broadcast";
         mock.progress.watch_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
       }
       mock.progress.phase = "encoder"; await wait(400);

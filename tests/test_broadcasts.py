@@ -71,6 +71,12 @@ class FakeClient:
         self.deleted.append(vid)
 
 
+async def _transition(self, ward, bid, status):
+    self._maybe_fail("transition")
+    self.transitions = getattr(self, "transitions", []) + [(bid, status)]
+FakeClient.transition = _transition
+
+
 class FakeTokens:
     def __init__(self): self.seeded = []; self.revoked = []
     def seed(self, ward, tokens): self.seeded.append(ward)
@@ -89,9 +95,10 @@ def setup(tmp_path):
 
 
 def test_title_format_and_truncation():
-    assert broadcast_title("Snow Springs Ward", date(2026, 10, 11)) == "Snow Springs Ward Sacrament Meeting — Oct 11, 2026"
+    assert broadcast_title("Jordan Willows 7th Ward", date(2036, 10, 23)) == "Jordan Willows 7th Sacrament - Oct 23, 2036"
+    assert broadcast_title("Test Ward", date(2026, 10, 11)) == "Test Sacrament - Oct 11, 2026"
     long = broadcast_title("X" * 200, date(2026, 10, 11))
-    assert len(long) == 100 and long.endswith("Sacrament Meeting — Oct 11, 2026")
+    assert len(long) == 100 and long.endswith("Sacrament - Oct 11, 2026")
 
 
 async def test_complete_connection_stores_channel_and_stream(tmp_path):
@@ -105,7 +112,7 @@ async def test_complete_connection_stores_channel_and_stream(tmp_path):
 async def test_prepare_creates_and_binds_with_ward_privacy(setup):
     mgr, client, _ = setup
     p = await mgr.prepare("W")
-    assert client.created[0][0] == "W Sacrament Meeting — Oct 11, 2026"
+    assert client.created[0][0] == "W Sacrament - Oct 11, 2026"
     assert MARKER_LINE in client.created[0][1] and client.created[0][2] == "unlisted"
     assert client.bound == [("new1", "s1")]
     assert (p.broadcast_id, p.stream_key) == ("new1", "ingest-key")
@@ -383,3 +390,72 @@ async def test_prepared_says_whether_it_reused(setup):
     mgr, client, _ = setup
     assert (await mgr.prepare("W")).reused is False
     assert (await mgr.prepare("W")).reused is True
+
+
+def other_ward(id, **kw):
+    b = bc(id, **kw)
+    b.description = f"V sacrament meeting.\n\n{MARKER_LINE}"
+    return b
+
+
+async def test_choices_lists_open_broadcasts_but_not_other_wards(setup):
+    mgr, client, _ = setup
+    client.lists["upcoming"] = [bc("later", start=NOW + timedelta(days=7)), bc("studio", ours=False, start=NOW),
+                                other_ward("v1")]
+    client.lists["active"] = [bc("now", status="live", start=NOW - timedelta(hours=1))]
+    assert [r["id"] for r in await mgr.choices("W")] == ["now", "studio", "later"]
+
+
+async def test_prepare_with_title_creates_new_even_when_one_is_reusable(setup):
+    mgr, client, _ = setup
+    client.lists["upcoming"] = [bc("old", start=NOW - timedelta(hours=1))]
+    p = await mgr.prepare("W", title="  Ward Conference  ")
+    assert p.broadcast_id == "new1" and client.created[0][0] == "Ward Conference"
+    assert client.deleted_broadcasts == []
+
+
+async def test_prepare_picked_binds_studio_broadcast_to_ward_stream(setup):
+    mgr, client, _ = setup
+    client.broadcasts["studio"] = bc("studio", ours=False, stream="other")
+    p = await mgr.prepare("W", broadcast_id="studio")
+    assert (p.broadcast_id, p.stream_key) == ("studio", "ingest-key")
+    assert client.bound == [("studio", "s1")] and client.created == []
+    assert await mgr.finish("W") is None and client.completed == ["studio"]
+
+
+async def test_prepare_picked_already_bound_skips_bind(setup):
+    mgr, client, _ = setup
+    client.broadcasts["mine"] = bc("mine")
+    await mgr.prepare("W", broadcast_id="mine")
+    assert client.bound == []
+
+
+@pytest.mark.parametrize("b,needle", [
+    (None, "ended"),
+    (bc("x", status="complete"), "ended"),
+    (other_ward("x"), "another ward"),
+    (bc("x", ours=False, status="live", stream="obs"), "another encoder"),
+])
+async def test_prepare_picked_rejects_unusable(setup, b, needle):
+    mgr, client, _ = setup
+    if b:
+        client.broadcasts["x"] = b
+    with pytest.raises(PrepareError, match=needle):
+        await mgr.prepare("W", broadcast_id="x")
+
+
+async def test_status_pushes_non_autostart_pick_live(setup):
+    mgr, client, _ = setup
+    b = bc("studio", ours=False)
+    b.auto_start = False
+    client.broadcasts["studio"] = b
+    await mgr.prepare("W", broadcast_id="studio")
+    client.fail_on["transition"] = YouTubeError("errorStreamInactive", 403)
+    await mgr.status("W")
+    del client.fail_on["transition"]
+    mgr._status_cache.clear()
+    await mgr.status("W")
+    assert client.transitions == [("studio", "live")]
+    mgr._status_cache.clear()
+    await mgr.status("W")
+    assert client.transitions == [("studio", "live")]

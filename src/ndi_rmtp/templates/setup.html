@@ -178,17 +178,14 @@
       btn?.addEventListener("click", async () => {
         btn.disabled = true;
         try {
-          let st = await postForm("/api/youtube/connect", { ward });
-          code.hidden = false;
-          box.querySelector(".yt-code-value").textContent = st.user_code;
-          const a = box.querySelector(".yt-code-url");
-          a.href = st.verification_url; a.textContent = st.verification_url.replace(/^https?:\/\//, "");
-          while (st.state === "pending") {
+          const st = await ytConnect(ward, (st) => {
+            code.hidden = false;
+            box.querySelector(".yt-code-value").textContent = st.user_code;
+            const a = box.querySelector(".yt-code-url");
+            a.href = st.verification_url; a.textContent = st.verification_url.replace(/^https?:\/\//, "");
             box.querySelector(".yt-code-countdown").textContent =
               `Code expires in ${Math.ceil(st.expires_in_s / 60)} min.`;
-            await new Promise(r => setTimeout(r, 3000));
-            st = await fetch(`/api/youtube/connect?ward=${encodeURIComponent(ward)}`).then(r => r.json());
-          }
+          });
           if (st.state === "connected") { location.reload(); return; }
           showFlash(st.message || "Sign-in didn't finish. Try again.");
         } catch (e) {
@@ -207,5 +204,6 @@
       });
     });
   </script>
+  <script src="/static/yt-connect.js"></script>
 </body>
 </html>

@@ -41,6 +41,7 @@ class Broadcast:
     bound_stream_id: str
     scheduled_start: datetime | None
     actual_end: datetime | None
+    auto_start: bool = True
 
     @property
     def watch_url(self) -> str:
@@ -58,6 +59,7 @@ class Broadcast:
             privacy=st.get("privacyStatus", ""), life_cycle_status=st.get("lifeCycleStatus", ""),
             bound_stream_id=cd.get("boundStreamId", ""),
             scheduled_start=_ts(sn.get("scheduledStartTime")), actual_end=_ts(sn.get("actualEndTime")),
+            auto_start=cd.get("enableAutoStart", True),
         )
 
 
@@ -168,9 +170,12 @@ class YouTubeClient:
                 break
         return out
 
-    async def complete(self, ward: str, broadcast_id: str) -> None:
+    async def transition(self, ward: str, broadcast_id: str, status: str) -> None:
         await self._call(ward, "POST", "liveBroadcasts/transition",
-                         params={"part": "status", "id": broadcast_id, "broadcastStatus": "complete"})
+                         params={"part": "status", "id": broadcast_id, "broadcastStatus": status})
+
+    async def complete(self, ward: str, broadcast_id: str) -> None:
+        await self.transition(ward, broadcast_id, "complete")
 
     async def delete_broadcast(self, ward: str, broadcast_id: str) -> None:
         """For broadcasts that never went live (no video yet)."""

@@ -147,7 +147,7 @@ install -d -o "$SVC_USER" -g "$SVC_USER" -m 0700 "$SVC_CFG_DIR"
 # (placeholder keys) so the service still boots.
 #
 # Stream keys and channel IDs are NOT part of this file any more. They are
-# entered on the /setup page and stored device-locally in credentials.toml
+# stored device-locally in credentials.toml (YouTube sign-ins, older pasted keys)
 # beside config.toml, which OVERLAYS whatever the deployed config holds. This
 # script must never write, copy or delete that file: config.toml is replaced
 # wholesale on a south/north deploy, so keys kept there would be wiped on the
@@ -174,7 +174,7 @@ case "$DEPLOYMENT" in
       SRC_CFG="$PROJECT_ROOT/config.$DEPLOYMENT.example.toml"
       [[ -f "$SRC_CFG" ]] || { echo "Missing config.$DEPLOYMENT.toml and its .example template"; exit 1; }
       say "No config.$DEPLOYMENT.toml (secret configs are git-ignored); installing PLACEHOLDER template -> $SVC_CFG"
-      say "  !! Placeholder keys in $SVC_CFG — but credentials.toml (if present) overrides them; check /setup"
+      say "  !! Placeholder keys in $SVC_CFG — but credentials.toml (if present) overrides them; or connect the ward to YouTube"
     fi
     install -o "$SVC_USER" -g "$SVC_USER" -m 0600 "$SRC_CFG" "$SVC_CFG"
     ;;
@@ -187,9 +187,9 @@ esac
 # Deliberately only reported, never touched — see the note above.
 SVC_CREDS="$SVC_CFG_DIR/credentials.toml"
 if [[ -f "$SVC_CREDS" ]]; then
-  say "Keeping device-local credentials.toml (stream keys entered via /setup)"
+  say "Keeping device-local credentials.toml (YouTube sign-ins and pasted stream keys)"
 else
-  say "No credentials.toml on this appliance yet — enter stream keys at http://<host>/setup"
+  say "No credentials.toml on this appliance yet — wards connect YouTube from the stream page"
 fi
 
 # --- systemd unit ---

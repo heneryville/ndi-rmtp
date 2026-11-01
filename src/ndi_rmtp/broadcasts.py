@@ -22,6 +22,8 @@ RETENTION = timedelta(days=7)
 SWEEP_FIRST_DELAY_S = 120
 SWEEP_INTERVAL_S = 6 * 3600
 STATUS_CACHE_S = 5.0
+# A stopped broadcast stays open this long so a mistaken Stop can restart into it.
+FINISH_DELAY_S = 600
 TITLE_MAX = 100
 STREAM_TITLE = "ndi-rmtp appliance"
 _OPEN_STATES = ("created", "ready", "testStarting", "testing", "liveStarting", "live")
@@ -31,6 +33,9 @@ _REASON_MESSAGES = {
     "quotaExceeded": "The appliance has used up today's YouTube quota. Use Start without YouTube setup.",
     "insufficientLivePermissions": "This Google account can't live stream on this channel.",
 }
+
+
+_STILL_LIVE = "The stream stopped, but YouTube may still show as live. End it in YouTube Studio."
 
 
 class PrepareError(Exception):
@@ -63,7 +68,8 @@ class BroadcastManager:
     def __init__(self, client: YouTubeClient, tokens: TokenStore, creds_path: Path,
                  now: Callable[[], datetime] = _utcnow, today: Callable[[], date] = date.today,
                  clock: Callable[[], float] = time.monotonic,
-                 pasted_key: Callable[[str], str] = lambda ward: ""):
+                 pasted_key: Callable[[str], str] = lambda ward: "",
+                 finish_delay_s: float = FINISH_DELAY_S, sleep=asyncio.sleep):
         self._client = client
         self._pasted_key = pasted_key
         self._tokens = tokens
@@ -75,6 +81,10 @@ class BroadcastManager:
         self._active: dict[str, str] = {}
         # Picked broadcasts made in Studio without auto-start; status() pushes them live.
         self._go_live: set[str] = set()
+        self._finish_delay = finish_delay_s
+        self._sleep = sleep
+        # ward -> (broadcast id, delayed-complete task, when it ends)
+        self._pending: dict[str, tuple[str, asyncio.Task, datetime]] = {}
         # The ward whose stream is running, so Stop ends it even if the selector changed.
         self.started_ward: str | None = None
         self._manual: set[str] = set()
@@ -97,6 +107,7 @@ class BroadcastManager:
         logger.info("ward %r connected to YouTube channel %r", ward, title)
 
     async def disconnect(self, ward: str) -> None:
+        await self._flush_pending(ward)  # end it while we still hold a token
         await self._tokens.revoke(ward)
         self._active.pop(ward, None)
         self._status_cache.pop(ward, None)
@@ -115,9 +126,14 @@ class BroadcastManager:
             try:
                 if broadcast_id:
                     return await self._prepare_picked(ward, broadcast_id)
-                return await self._prepare(ward, title=title.strip()[:TITLE_MAX])
+                title = title.strip()[:TITLE_MAX]
+                if title:
+                    await self._flush_pending(ward)
+                else:
+                    self._resume_pending(ward)
+                return await self._prepare(ward, title=title)
             except ReauthRequired:
-                raise PrepareError("This ward needs to reconnect YouTube on the Ward setup page.")
+                raise PrepareError("This ward's YouTube sign-in stopped working. Go Back, then Next, to connect it again.")
             except YouTubeError as e:
                 raise PrepareError(_REASON_MESSAGES.get(e.reason, f"YouTube refused to create the broadcast ({e.reason})."))
             except (httpx.HTTPError, AuthError) as e:
@@ -157,6 +173,7 @@ class BroadcastManager:
                     "id": b.id, "title": b.title, "status": b.life_cycle_status, "privacy": b.privacy,
                     "scheduled_start": b.scheduled_start.isoformat() if b.scheduled_start else None,
                     "watch_url": b.watch_url,
+                    "ending_at": self._ending_at(ward, b.id),
                 })
         rows.sort(key=lambda r: r["scheduled_start"] or "")
         return rows
@@ -165,6 +182,11 @@ class BroadcastManager:
         w = self._ward(ward)
         if not w.yt_connected:
             raise ReauthRequired(ward)
+        pending = self._pending.get(ward)
+        if pending and pending[0] == broadcast_id:
+            self._resume_pending(ward)
+        else:
+            await self._flush_pending(ward)
         b = await self._client.get_broadcast(ward, broadcast_id)
         if b is None or b.life_cycle_status not in _OPEN_STATES:
             raise PrepareError("That broadcast has ended or was deleted on YouTube. Pick another or make a new one.")
@@ -230,28 +252,67 @@ class BroadcastManager:
         if ward in self._manual:
             self._manual.discard(ward)
             return None
-        try:
-            bid = self._active.pop(ward, None)
-            self._go_live.discard(bid)
-            if bid is None:
+        bid = self._active.pop(ward, None)
+        self._go_live.discard(bid)
+        if bid is None:
+            try:
                 stream_id = self._ward(ward).yt_stream_id
                 live = [b for b in await self._client.list_broadcasts(ward, "active") if self._is_ours_on(b, ward, stream_id)]
-                if not live:
-                    return None
-                bid = live[0].id
+            except (YouTubeError, httpx.HTTPError, ReauthRequired, AuthError) as e:
+                logger.warning("couldn't look up the live broadcast for %r: %s", ward, e)
+                return _STILL_LIVE
+            if not live:
+                return None
+            bid = live[0].id
+        if self._finish_delay <= 0:
+            return await self._complete(ward, bid)
+        await self._flush_pending(ward)
+        self._status_cache.pop(ward, None)
+        self._pending[ward] = (bid, asyncio.create_task(self._complete_later(ward, bid)),
+                               self._now() + timedelta(seconds=self._finish_delay))
+        logger.info("broadcast %s for %r ends in %ds unless restarted", bid, ward, self._finish_delay)
+        return None
+
+    async def _complete_later(self, ward: str, bid: str) -> None:
+        await self._sleep(self._finish_delay)
+        self._pending.pop(ward, None)
+        if warning := await self._complete(ward, bid):
+            logger.warning("delayed end of %s for %r failed: %s", bid, ward, warning)
+
+    async def _complete(self, ward: str, bid: str) -> str | None:
+        try:
             await self._client.complete(ward, bid)
             logger.info("completed broadcast %s for %r", bid, ward)
         except YouTubeError as e:
             if e.reason in ("redundantTransition", "invalidTransition"):
                 return None
             logger.warning("couldn't complete broadcast for %r: %s", ward, e)
-            return "The stream stopped, but YouTube may still show as live. End it in YouTube Studio."
+            return _STILL_LIVE
         except (httpx.HTTPError, ReauthRequired, AuthError) as e:
             logger.warning("couldn't complete broadcast for %r: %s", ward, e)
-            return "The stream stopped, but YouTube may still show as live. End it in YouTube Studio."
+            return _STILL_LIVE
         finally:
             self._status_cache.pop(ward, None)
         return None
+
+    def _ending_at(self, ward: str, bid: str) -> str | None:
+        pending = self._pending.get(ward)
+        return pending[2].isoformat() if pending and pending[0] == bid else None
+
+    def _resume_pending(self, ward: str) -> None:
+        """Restarting within the grace window: keep the stopped broadcast instead of ending it."""
+        pending = self._pending.pop(ward, None)
+        if pending:
+            pending[1].cancel()
+            self._active[ward] = pending[0]
+            logger.info("resuming stopped broadcast %s for %r", pending[0], ward)
+
+    async def _flush_pending(self, ward: str) -> None:
+        """End a stopped broadcast now, before something else takes its stream."""
+        pending = self._pending.pop(ward, None)
+        if pending:
+            pending[1].cancel()
+            await self._complete(ward, pending[0])
 
     async def status(self, ward: str) -> dict:
         cached = self._status_cache.get(ward)
@@ -299,6 +360,11 @@ class BroadcastManager:
             if not w.yt_connected:
                 continue
             try:
+                # A restart loses delayed ends; finish any of ours left live with nothing feeding it.
+                running = set(self._active.values()) | {v[0] for v in self._pending.values()}
+                for b in await self._client.list_broadcasts(name, "active"):
+                    if self._is_ours_on(b, name, w.yt_stream_id) and b.id not in running:
+                        await self._complete(name, b.id)
                 for status in ("completed", "upcoming"):
                     for b in await self._client.list_broadcasts(name, status):
                         if b.is_ours and b.id not in kept and b.id not in deleted and self._expired(b):
@@ -324,22 +390,21 @@ class BroadcastManager:
                 logger.exception("retention sweep crashed")
             await sleep(SWEEP_INTERVAL_S)
 
-    async def past_streams(self, ward: str) -> list[dict]:
+    async def overview(self, ward: str) -> dict:
+        """What the stream picker shows: broadcasts to stream into, and this ward's past ones."""
         w = self._ward(ward)
-        rows = []
-        for status in ("completed", "upcoming"):
-            for b in await self._client.list_broadcasts(ward, status):
-                if not b.is_ours:
-                    continue
-                basis = b.actual_end or b.scheduled_start
-                rows.append({
-                    "id": b.id, "title": b.title, "privacy": b.privacy, "status": b.life_cycle_status,
-                    "ended_at": b.actual_end.isoformat() if b.actual_end else None,
-                    "delete_on": (basis + RETENTION).date().isoformat() if basis else None,
-                    "kept": b.id in w.yt_keep, "watch_url": b.watch_url,
-                })
-        rows.sort(key=lambda r: r["ended_at"] or "9999", reverse=True)
-        return rows
+        past = []
+        for b in await self._client.list_broadcasts(ward, "completed"):
+            if not b.is_ours or self._other_wards(b, ward):
+                continue
+            past.append({
+                "id": b.id, "title": b.title, "privacy": b.privacy,
+                "ended_at": b.actual_end.isoformat() if b.actual_end else None,
+                "delete_on": (b.actual_end + RETENTION).date().isoformat() if b.actual_end else None,
+                "kept": b.id in w.yt_keep, "watch_url": b.watch_url,
+            })
+        past.sort(key=lambda r: r["ended_at"] or "", reverse=True)
+        return {"broadcasts": await self.choices(ward), "past": past}
 
     def set_keep(self, ward: str, video_id: str, keep: bool) -> None:
         current = [v for v in self._ward(ward).yt_keep if v != video_id]

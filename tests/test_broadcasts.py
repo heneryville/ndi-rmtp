@@ -90,7 +90,7 @@ def setup(tmp_path):
                             yt_stream_key="ingest-key", privacy="unlisted")
     client = FakeClient()
     mgr = BroadcastManager(client, FakeTokens(), path, now=lambda: NOW,
-                           today=lambda: date(2026, 10, 11))
+                           today=lambda: date(2026, 10, 11), finish_delay_s=0)
     return mgr, client, path
 
 
@@ -153,7 +153,7 @@ async def test_concurrent_prepare_creates_one_broadcast(setup):
 @pytest.mark.parametrize("exc,needle", [
     (YouTubeError("liveStreamingNotEnabled", 403), "live streaming"),
     (YouTubeError("quotaExceeded", 403), "quota"),
-    (ReauthRequired("W"), "reconnect"),
+    (ReauthRequired("W"), "sign-in stopped working"),
 ])
 async def test_prepare_maps_errors_to_messages(setup, exc, needle):
     mgr, client, _ = setup
@@ -273,17 +273,20 @@ async def test_sweep_one_ward_failing_does_not_stop_others(tmp_path):
             return [bc("old", status="complete", end=OLD_END)] if status == "completed" else []
 
     client = Split()
-    mgr = BroadcastManager(client, FakeTokens(), path, now=lambda: NOW)
+    mgr = BroadcastManager(client, FakeTokens(), path, now=lambda: NOW, finish_delay_s=0)
     assert await mgr.sweep() == ["old"]
     assert "A" in mgr.last_sweep["error"]
 
 
-async def test_past_streams_lists_ours_with_delete_date(setup):
+async def test_overview_lists_this_wards_past_with_delete_date(setup):
     mgr, client, path = setup
-    client.lists["completed"] = [bc("old", status="complete", end=OLD_END), bc("obs", status="complete", end=OLD_END, ours=False)]
+    client.lists["completed"] = [bc("old", status="complete", end=OLD_END), bc("obs", status="complete", end=OLD_END, ours=False),
+                                 other_ward("v", status="complete", end=OLD_END)]
+    client.lists["upcoming"] = [bc("next")]
     update_ward_credentials(path, "W", yt_keep=["old"])
-    rows = await mgr.past_streams("W")
-    assert [r["id"] for r in rows] == ["old"]
+    data = await mgr.overview("W")
+    rows = data["past"]
+    assert [r["id"] for r in rows] == ["old"] and [r["id"] for r in data["broadcasts"]] == ["next"]
     assert rows[0]["kept"] is True and rows[0]["delete_on"] == (OLD_END + timedelta(days=7)).date().isoformat()
 
 
@@ -459,3 +462,86 @@ async def test_status_pushes_non_autostart_pick_live(setup):
     mgr._status_cache.clear()
     await mgr.status("W")
     assert client.transitions == [("studio", "live")]
+
+
+class ManualSleep:
+    """Lets a test decide when the 10-minute grace period is over."""
+    def __init__(self): self.gate = asyncio.Event()
+    async def __call__(self, _s): await self.gate.wait()
+
+
+@pytest.fixture
+def delayed(setup):
+    _, client, path = setup
+    sleep = ManualSleep()
+    mgr = BroadcastManager(client, FakeTokens(), path, now=lambda: NOW, today=lambda: date(2026, 10, 11),
+                           finish_delay_s=600, sleep=sleep)
+    return mgr, client, sleep
+
+
+async def test_stop_keeps_broadcast_open_then_ends_it(delayed):
+    mgr, client, sleep = delayed
+    await mgr.prepare("W")
+    assert await mgr.finish("W") is None
+    await asyncio.sleep(0)
+    assert client.completed == []
+    client.lists["upcoming"][0].life_cycle_status = "live"
+    assert (await mgr.choices("W"))[0]["ending_at"] == (NOW + timedelta(seconds=600)).isoformat()
+    sleep.gate.set()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert client.completed == ["new1"]
+
+
+async def test_picking_the_stopped_broadcast_resumes_it(delayed):
+    mgr, client, sleep = delayed
+    await mgr.prepare("W")
+    await mgr.finish("W")
+    client.broadcasts["new1"] = bc("new1", status="live")
+    p = await mgr.prepare("W", broadcast_id="new1")
+    sleep.gate.set()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert p.broadcast_id == "new1" and client.completed == []
+
+
+async def test_plain_restart_resumes_the_stopped_broadcast(delayed):
+    mgr, client, _ = delayed
+    await mgr.prepare("W")
+    await mgr.finish("W")
+    client.broadcasts["new1"] = bc("new1", status="live")
+    assert (await mgr.prepare("W")).broadcast_id == "new1"
+    assert client.completed == [] and len(client.created) == 1
+
+
+@pytest.mark.parametrize("kw", [{"title": "Something else"}, {"broadcast_id": "other"}])
+async def test_starting_something_else_ends_the_stopped_broadcast_first(delayed, kw):
+    mgr, client, _ = delayed
+    await mgr.prepare("W")
+    await mgr.finish("W")
+    client.broadcasts["other"] = bc("other")
+    await mgr.prepare("W", **kw)
+    assert client.completed == ["new1"]
+
+
+async def test_disconnect_ends_the_stopped_broadcast_before_revoking(delayed):
+    mgr, client, _ = delayed
+    await mgr.prepare("W")
+    await mgr.finish("W")
+    await mgr.disconnect("W")
+    assert client.completed == ["new1"]
+
+
+async def test_sweep_ends_ours_left_live_after_a_restart(setup):
+    mgr, client, _ = setup
+    client.lists["active"] = [bc("orphan", status="live"), bc("obs", status="live", ours=False)]
+    await mgr.sweep()
+    assert client.completed == ["orphan"]
+
+
+async def test_sweep_leaves_the_running_broadcast_alone(setup):
+    mgr, client, _ = setup
+    await mgr.prepare("W")
+    client.lists["active"] = [bc("new1", status="live")]
+    await mgr.sweep()
+    assert client.completed == []

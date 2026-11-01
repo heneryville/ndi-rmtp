@@ -17,7 +17,7 @@ DEFAULT_RTMP_URL = "rtmp://a.rtmp.youtube.com/live2"
 DEFAULT_BACKOFF_S = [2, 5, 15, 60]
 PASSWORD_LEN = 12
 
-# Device-local per-ward credentials, entered through /setup and NEVER deployed.
+# Device-local per-ward credentials (YouTube sign-ins, older pasted keys); NEVER deployed.
 # Lives beside config.toml. `install.sh` must not touch it: config.toml is
 # overwritten on every south/north deploy, so keeping keys there would wipe
 # them on the next deploy — and wipe them with placeholder text on any clone
@@ -40,9 +40,8 @@ class Ward:
     used during that ward's service. Wards can share keys (e.g., two wards
     meeting in the same building publish to the same channel).
 
-    Wards are ENUMERATED in config.toml (name + sacrament_image), but `key` and
-    `channel_id` are entered through /setup and stored device-locally in
-    credentials.toml, which overlays whatever this file holds. Anything read
+    Wards are ENUMERATED in config.toml (name + sacrament_image); credentials.toml
+    beside it overlays `key` and `channel_id` with device-local values. Anything read
     off a Ward at runtime is the merged value; see Config.load/save."""
     name: str
     key: str
@@ -82,6 +81,7 @@ class PtzConfig:
     presets: list[PtzPreset] = field(default_factory=list)
     recall_speed: float = 0.10   # 0.0 slowest .. 1.0 fastest, used by preset recall
     move_speed: float = 0.2      # 0.0 .. 1.0, used by d-pad and zoom hold
+    nudge_ms: int = 150          # how long a tapped (not held) d-pad/zoom button moves
     # Preset to snap to automatically when a stream starts, so viewers see a
     # sensible framing during YouTube's "Preparing stream" window instead of
     # whatever the camera was pointed at last. Matched by name against
@@ -169,8 +169,8 @@ class Credentials:
                 data = tomllib.load(f)
         except (tomllib.TOMLDecodeError, OSError):
             # A corrupt credentials file must not take down the appliance —
-            # the ward list and every other setting still work, and /setup
-            # lets someone retype the keys.
+            # the ward list and every other setting still work, and wards can
+            # connect YouTube again.
             return cls()
         wards = {
             name: WardCredentials.from_dict(entry)

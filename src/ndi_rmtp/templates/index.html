@@ -178,19 +178,37 @@
       <h2>Pick the YouTube stream</h2>
       <p class="yt-sub" id="pick-note">Loading this ward's streams…</p>
       <div class="pick-list" id="pick-list"></div>
-      <label class="pick-row">
-        <input type="radio" name="pick" value="" id="pick-new">
-        <span class="pick-main">
-          <span class="pick-title">New stream</span>
-          <input type="text" id="pick-title" maxlength="100" autocomplete="off" aria-label="New stream name" placeholder="Leave blank for today's date">
-        </span>
-      </label>
+      <div class="pick-row pick-new">
+        <span class="pick-title">New stream</span>
+        <input type="text" id="pick-title" maxlength="100" autocomplete="off" aria-label="New stream name" placeholder="Leave blank for today's date">
+        <label class="pick-privacy">Visibility
+          <select id="pick-privacy"></select>
+        </label>
+        <button type="button" class="btn-primary pick-go" data-id="">Start new stream</button>
+      </div>
       <div class="step-actions">
         <button type="button" class="btn-secondary step-back">← Back</button>
         <button type="button" class="btn-secondary" id="pick-refresh">Refresh</button>
         <button type="button" class="btn-secondary" id="pick-skip" hidden>Start without YouTube setup</button>
       </div>
+      <div class="pick-past" id="pick-past" hidden>
+        <h3>Past streams</h3>
+        <p class="hint">Deleted from YouTube 7 days after the meeting unless kept. <span id="pick-sweep"></span></p>
+        <ul class="stream-list" id="pick-past-list"></ul>
+      </div>
+      <button type="button" class="btn-danger-outline" id="yt-disconnect-btn">Disconnect from YouTube</button>
     </section>
+
+    <dialog class="warn-dialog" id="disconnect-dialog">
+      <h2 id="disconnect-title">Disconnect from YouTube?</h2>
+      <p>The appliance will stop creating broadcasts for this ward. A stopped stream it's holding
+        open ends right away.</p>
+      <p><strong>To undo this, someone has to sign in to the ward's YouTube account again.</strong></p>
+      <div class="step-actions">
+        <button type="button" class="btn-secondary" id="disconnect-cancel" autofocus>Cancel</button>
+        <button type="button" class="btn-danger" id="disconnect-confirm">Disconnect</button>
+      </div>
+    </dialog>
 
     <!-- =====================================================================
          STREAMING PAGE  (visible when body[data-state] ∈ STARTING/STREAMING/STOPPING)
@@ -281,9 +299,6 @@
 
   <footer class="site-footer">
     Contact the Stake Technology Specialist for training or issues
-    <span class="footer-sep">·</span>
-    <a class="footer-link" href="/setup">Ward setup</a>
-    {% if youtube_enabled %}<span class="footer-sep">·</span><a class="footer-link" href="/streams">Past streams</a>{% endif %}
   </footer>
 
   {# Dev-only fake backend, shared with camera.html. Inert unless ?mock=1.
@@ -523,7 +538,7 @@
       document.getElementById("yt-api-headline").textContent = data.needs_reconnect
         ? "YouTube sign-in stopped working" : `Connected to ${data.channel_title || "YouTube"}`;
       document.getElementById("yt-api-note").textContent = data.needs_reconnect
-        ? "Reconnect on Ward setup, or use Start without YouTube setup."
+        ? "Press Next to connect it again, or use Start without YouTube setup."
         : "Start creates today's broadcast automatically.";
       const live = data.state === "live";
       ytPill.hidden = !live;
@@ -722,6 +737,7 @@
 
     function glFinish() {
       _gl.finished = true;
+      document.querySelectorAll(".pick-go").forEach(b => b.disabled = false);
       gl.startBtn.disabled = false; gl.startBtn.textContent = "▶ Start Stream";
     }
 
@@ -750,7 +766,7 @@
     });
     gl.close.addEventListener("click", () => { gl.card.hidden = true; });
     document.body.addEventListener("htmx:beforeRequest", (evt) => {
-      if (evt.detail.pathInfo?.requestPath === "/api/stop") { if (_gl) _gl.finished = true; gl.card.hidden = true; }
+      if (evt.detail.pathInfo?.requestPath === "/api/stop") { if (_gl && !_gl.finished) glFinish(); gl.card.hidden = true; }
     });
     gl.copy.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(gl.copy.dataset.url); gl.copy.textContent = "Copied"; }
@@ -771,7 +787,7 @@
     try { WARDS_YT = JSON.parse(document.getElementById("wards-yt").textContent); } catch (_) {}
     const pick = {
       list: document.getElementById("pick-list"), note: document.getElementById("pick-note"),
-      newRadio: document.getElementById("pick-new"), title: document.getElementById("pick-title"),
+      title: document.getElementById("pick-title"), privacy: document.getElementById("pick-privacy"),
       skip: document.getElementById("pick-skip"), defaultTitle: "",
     };
 
@@ -852,43 +868,102 @@
         if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
       } catch (e) {
         pick.note.textContent = e.message; pick.note.classList.add("err"); pick.skip.hidden = false;
-        pick.defaultTitle = ""; pick.newRadio.checked = true; syncPick();
+        pick.defaultTitle = "";
         return;
       }
       if (currentWard() !== ward) return;
       pick.defaultTitle = data.default_title;
       if (!pick.title.value || pick.title.dataset.auto === "true") { pick.title.value = data.default_title; pick.title.dataset.auto = "true"; }
-      const rows = data.broadcasts || [];
+      pick.privacy.innerHTML = (data.privacy_choices || []).map(c =>
+        `<option value="${escapeHtml(c)}" ${c === data.privacy ? "selected" : ""}>${escapeHtml(c[0].toUpperCase() + c.slice(1))}</option>`).join("");
+      // A stream stopped in the last 10 minutes is the likeliest pick, so it goes first.
+      const rows = (data.broadcasts || []).slice().sort((a, b) => Boolean(b.ending_at) - Boolean(a.ending_at));
       pick.note.textContent = rows.length
-        ? `On ${data.channel_title || "YouTube"}. Pick a stream or make a new one.`
+        ? `On ${data.channel_title || "YouTube"}. Start a scheduled stream or make a new one.`
         : `Nothing is scheduled on ${data.channel_title || "YouTube"}. Name the new stream and start.`;
       pick.list.innerHTML = rows.map(b => `
-        <label class="pick-row">
-          <input type="radio" name="pick" value="${escapeHtml(b.id)}">
+        <div class="pick-row${b.ending_at ? " pick-stopped" : ""}">
           <span class="pick-main">
             <span class="pick-title">${escapeHtml(b.title)}</span>
-            <span class="hint">${escapeHtml([pickWhen(b.scheduled_start), PICK_STATUS[b.status] || b.status, b.privacy].filter(Boolean).join(" · "))}</span>
+            <span class="hint">${escapeHtml(b.ending_at
+              ? `Stopped · ends ${new Date(b.ending_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} unless you resume it`
+              : [pickWhen(b.scheduled_start), PICK_STATUS[b.status] || b.status, b.privacy].filter(Boolean).join(" · "))}</span>
           </span>
-        </label>`).join("");
-      // Preselect what's running, else what's scheduled for today, else a new stream.
-      const today = new Date().toDateString();
-      const best = rows.find(b => b.status === "live") ||
-                   rows.find(b => b.scheduled_start && new Date(b.scheduled_start).toDateString() === today);
-      const radio = best && pick.list.querySelector(`input[value="${CSS.escape(best.id)}"]`);
-      (radio || pick.newRadio).checked = true;
-      syncPick();
+          <button type="button" class="btn-primary pick-go" data-id="${escapeHtml(b.id)}">${b.ending_at ? "Resume" : "Start"}</button>
+        </div>`).join("");
+      renderPast(ward, data);
     }
 
-    function syncPick() {
-      const chosen = document.querySelector('input[name="pick"]:checked');
-      const id = chosen ? chosen.value : "";
+    const pastBox = document.getElementById("pick-past");
+    const pastList = document.getElementById("pick-past-list");
+    function renderPast(ward, data) {
+      const s = data.last_sweep || {};
+      document.getElementById("pick-sweep").textContent =
+        s.error ? `Last cleanup failed: ${s.error}` : (s.at ? `Last cleanup ${new Date(s.at).toLocaleString()}.` : "");
+      const past = data.past || [];
+      pastBox.hidden = !past.length;
+      pastList.innerHTML = past.map(v => `
+        <li data-ward="${escapeHtml(ward)}" data-id="${escapeHtml(v.id)}">
+          <a href="${escapeHtml(v.watch_url)}" target="_blank" rel="noopener">${escapeHtml(v.title)}</a>
+          <span class="hint">${escapeHtml([v.privacy, v.kept ? "kept" : (v.delete_on ? `deletes ${v.delete_on}` : "")].filter(Boolean).join(" · "))}</span>
+          <button type="button" class="btn-secondary act-keep" data-keep="${v.kept ? "false" : "true"}">${v.kept ? "Unkeep" : "Keep"}</button>
+          <button type="button" class="btn-secondary act-delete">Delete now</button>
+          <span class="confirm" hidden>Delete permanently? <button type="button" class="btn-secondary act-confirm">Yes, delete</button></span>
+        </li>`).join("");
+    }
+    async function postForm(url, fields) {
+      const r = await fetch(url, { method: "POST", body: new URLSearchParams(fields) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+      return d;
+    }
+    pastList.addEventListener("click", async (evt) => {
+      const li = evt.target.closest("li[data-id]");
+      if (!li) return;
+      const { ward, id } = li.dataset;
+      try {
+        if (evt.target.classList.contains("act-keep")) {
+          await postForm(`/api/youtube/streams/${encodeURIComponent(id)}/keep`, { ward, keep: evt.target.dataset.keep });
+        } else if (evt.target.classList.contains("act-delete")) {
+          li.querySelector(".confirm").hidden = false; return;
+        } else if (evt.target.classList.contains("act-confirm")) {
+          await postForm(`/api/youtube/streams/${encodeURIComponent(id)}/delete`, { ward });
+        } else return;
+        await loadPicks(ward);
+      } catch (e) { showFlash(e.message); }
+    });
+
+    const disconnectDialog = document.getElementById("disconnect-dialog");
+    document.getElementById("yt-disconnect-btn").addEventListener("click", () => {
+      document.getElementById("disconnect-title").textContent = `Disconnect ${currentWard()} from YouTube?`;
+      disconnectDialog.showModal();
+    });
+    document.getElementById("disconnect-cancel").addEventListener("click", () => disconnectDialog.close());
+    document.getElementById("disconnect-confirm").addEventListener("click", async () => {
+      const ward = currentWard();
+      disconnectDialog.close();
+      try {
+        await postForm("/api/youtube/disconnect", { ward });
+        WARDS_YT[ward] = { connected: false, needs_reconnect: false };
+        resetSteps();
+      } catch (e) { showFlash(e.message); }
+    });
+
+    document.getElementById("pick-step").addEventListener("click", (evt) => {
+      const btn = evt.target.closest(".pick-go");
+      if (!btn) return;
+      const id = btn.dataset.id;
       formField("skip_youtube");
       formField("broadcast_id", id);
       formField("title", id ? "" : (pick.title.value.trim() || pick.defaultTitle));
-    }
-    document.getElementById("pick-step").addEventListener("change", syncPick);
-    pick.title.addEventListener("input", () => { pick.title.dataset.auto = "false"; pick.newRadio.checked = true; syncPick(); });
-    pick.title.addEventListener("focus", () => { pick.newRadio.checked = true; syncPick(); });
+      document.querySelectorAll(".pick-go").forEach(b => b.disabled = true);
+      startForm.requestSubmit();
+    });
+    pick.title.addEventListener("input", () => { pick.title.dataset.auto = "false"; });
+    pick.privacy.addEventListener("change", async () => {
+      try { await postForm("/api/youtube/privacy", { ward: currentWard(), privacy: pick.privacy.value }); }
+      catch (e) { showFlash(e.message); }
+    });
     document.getElementById("pick-refresh").addEventListener("click", () => loadPicks(currentWard()));
     // A new ward on step 1 gets its own default name.
     wardSelect?.addEventListener("change", () => { pick.title.value = ""; });

@@ -421,7 +421,8 @@ body[data-state="ERROR"] #start-btn::before { content: "↻ "; }
 #next-btn { background: var(--primary); }
 #next-btn:hover { background: var(--primary-2); }
 body[data-flow="yt"][data-step="ward"] #start-btn,
-body[data-flow="yt"][data-step="connect"] #start-btn { display: none; }
+body[data-flow="yt"][data-step="connect"] #start-btn,
+body[data-flow="yt"][data-step="broadcast"] #start-btn { display: none; }
 body[data-flow="yt"][data-step="ward"][data-state="IDLE"] #next-btn,
 body[data-flow="yt"][data-step="ward"][data-state="ERROR"] #next-btn { display: inline-flex; }
 
@@ -530,25 +531,6 @@ body[data-state="STOPPING"] select[name="active_ward"] {
   font-size: 0.75rem;
 }
 
-/* -------------------------------------------------------------------------
- * /setup — per-ward stream key + channel ID
- *
- * No sticky action bar here (nothing starts or stops), so no bottom reserve.
- * ----------------------------------------------------------------------- */
-body.setup-page { padding-bottom: 1.5rem; }
-.setup-intro, .setup-warn-body { margin: 0; font-size: 0.85rem; line-height: 1.55; color: var(--muted); }
-.setup-intro code, .setup-warn-body code {
-  background: var(--surface-2); padding: 1px 4px; border-radius: 3px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem;
-}
-.setup-intro strong, .setup-warn-body strong { color: var(--text); }
-.setup-warn { border-color: var(--danger-2); }
-.setup-warn h2 { color: #f87171; }
-.ward-card h2 { font-size: 0.95rem; color: var(--text); text-transform: none; letter-spacing: 0; }
-.ward-form label:last-of-type { margin-bottom: 1rem; }
-.optional { color: var(--muted); font-weight: 400; font-size: 0.78rem; margin-left: 0.35rem; }
-.ward-actions { display: flex; align-items: center; gap: 0.75rem; }
-.ward-saved { color: #4ade80; font-size: 0.85rem; }
 .btn-primary {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 44px; padding: 0 1rem;
@@ -596,10 +578,6 @@ body.setup-page { padding-bottom: 1.5rem; }
 .footer-sep { color: #4b5563; margin: 0 0.35rem; }
 .footer-link { color: #6b7280; text-decoration: underline; }
 .footer-link:hover { color: var(--muted); }
-
-/* YouTube connect on /setup */
-.yt-connect { display: grid; gap: .5rem; margin-bottom: 1rem; }
-.yt-code-value { font-size: 1.4rem; letter-spacing: .1em; }
 
 /* Past streams */
 .stream-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
@@ -653,16 +631,38 @@ body[data-flow="yt"] .plain-only { display: none !important; }
 #connect-value { font-size: 1.4rem; letter-spacing: .1em; }
 #pick-note { margin: 0 0 0.75rem; }
 .pick-row {
-  display: flex; align-items: flex-start; gap: 0.65rem; cursor: pointer;
+  display: flex; align-items: center; gap: 0.65rem;
   padding: 0.7rem 0.75rem; margin: 0 0 0.5rem;
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
 }
-.pick-row:has(input[type="radio"]:checked) { border-color: var(--primary); }
-.pick-row input[type="radio"] { width: auto; min-height: 0; margin: 0.2rem 0 0; accent-color: var(--primary); }
+.pick-row .btn-primary { flex-shrink: 0; }
+.pick-stopped { border-color: var(--primary); }
+.pick-new { flex-direction: column; align-items: stretch; gap: 0.5rem; }
+.pick-privacy { margin: 0; }
 .pick-main { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; min-width: 0; }
 .pick-title { font-weight: 600; overflow-wrap: anywhere; }
 .pick-main .hint { margin-top: 0; }
-#pick-title { margin-top: 0.35rem; }
 .yt-code a, .step-connect .hint a { color: #93c5fd; }
 #connect-code p { font-size: 0.95rem; margin: 0 0 0.35rem; }
 .step-actions .step-back { margin-top: 0; }
+.pick-past { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.pick-past h3 { margin: 0 0 0.25rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.pick-past .stream-list { margin-top: 0.75rem; }
+.btn-danger-outline {
+  display: block; width: 100%; margin-top: 1.25rem; min-height: 44px;
+  background: transparent; color: #f87171; border: 1px solid var(--danger-2); border-radius: 8px;
+  font: inherit; font-weight: 600; font-size: 0.9rem; cursor: pointer;
+}
+.btn-danger {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1rem;
+  background: var(--danger); color: #fff; border: 0; border-radius: 8px;
+  font: inherit; font-weight: 600; font-size: 0.95rem; cursor: pointer;
+}
+.warn-dialog {
+  max-width: min(440px, calc(100vw - 32px)); padding: 1.25rem;
+  background: var(--surface); color: var(--text);
+  border: 2px solid var(--danger); border-radius: 12px;
+}
+.warn-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+.warn-dialog h2 { margin: 0 0 0.75rem; color: #f87171; font-size: 1.15rem; text-transform: none; letter-spacing: 0; }
+.warn-dialog p { margin: 0 0 0.75rem; line-height: 1.5; font-size: 0.92rem; }

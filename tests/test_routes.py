@@ -1,6 +1,7 @@
 import base64
+import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from ndi_rmtp.config import (
     AuthConfig,
     Config,
     Credentials,
+    PtzConfig,
     StreamConfig,
     Ward,
     credentials_path_for,
@@ -418,121 +420,8 @@ def test_api_youtube_requires_auth(tmp_path, streamer, discovery):
         assert c.get("/api/youtube").status_code == 401
 
 
-# ---------------------------------------------------------------------------
-# /setup — per-ward credentials
-# ---------------------------------------------------------------------------
-
-def _setup_app(tmp_path, streamer, discovery, *, key="REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY",
-               auth_enabled=True):
-    cfg = Config(
-        auth=AuthConfig(username="admin", password="hunter2", enabled=auth_enabled),
-        stream=StreamConfig(
-            wards=[Ward(name="Primary", key=key), Ward(name="Second", key="")],
-            active_ward="Primary",
-        ),
-        advanced=AdvancedConfig(),
-    )
-    config_path = tmp_path / "config.toml"
-    cfg.save(config_path)
-    return build_app(config_path, streamer, discovery), config_path
-
-
-def test_setup_page_lists_wards_from_config(tmp_path, streamer, discovery):
-    app, _ = _setup_app(tmp_path, streamer, discovery)
-    with TestClient(app) as c:
-        r = c.get("/setup", headers=_basic("admin", "hunter2"))
-    assert r.status_code == 200
-    assert "Primary" in r.text and "Second" in r.text
-
-
-def test_setup_page_never_sends_the_stream_key_to_the_browser(tmp_path, streamer, discovery):
-    """The page is reachable by anyone on the LAN when auth is off, and an
-    operator never needs to read a key back."""
-    secret = "abcd-efgh-ijkl-mnop-qrst"
-    app, config_path = _setup_app(tmp_path, streamer, discovery, key=secret)
-    with TestClient(app) as c:
-        r = c.get("/setup", headers=_basic("admin", "hunter2"))
-    assert secret not in r.text
-    assert "qrst" in r.text          # last 4 only, enough to tell keys apart
-
-
-def test_setup_page_warns_when_auth_is_disabled(tmp_path, streamer, discovery):
-    app, _ = _setup_app(tmp_path, streamer, discovery, auth_enabled=False)
-    with TestClient(app) as c:
-        r = c.get("/setup")
-    assert "unprotected" in r.text.lower()
-
-
-def test_saving_a_key_writes_credentials_not_config(tmp_path, streamer, discovery):
-    app, config_path = _setup_app(tmp_path, streamer, discovery)
-    with TestClient(app) as c:
-        r = c.post(
-            "/api/ward-credentials",
-            data={"ward": "Primary", "key": "real-key-9999", "channel_id": ""},
-            headers=_basic("admin", "hunter2"),
-        )
-    assert r.status_code == 200
-    assert "real-key-9999" not in config_path.read_text()
-    creds = Credentials.load(credentials_path_for(config_path))
-    assert creds.for_ward("Primary").key == "real-key-9999"
-    # And the running app now serves the overlaid value.
-    assert Config.load(config_path).stream.find_ward("Primary").key == "real-key-9999"
-
-
-def test_blank_key_leaves_the_saved_one_alone(tmp_path, streamer, discovery):
-    """The form never shows the current key, so an untouched field must not
-    wipe it — otherwise editing only the channel ID takes a ward off the air."""
-    app, config_path = _setup_app(tmp_path, streamer, discovery)
-    headers = _basic("admin", "hunter2")
-    with TestClient(app) as c:
-        c.post("/api/ward-credentials",
-               data={"ward": "Primary", "key": "keep-me-1234", "channel_id": ""},
-               headers=headers)
-        c.post("/api/ward-credentials",
-               data={"ward": "Primary", "key": "", "channel_id": "UCbLlSmx8Wvg85m8jPgruTuQ"},
-               headers=headers)
-    creds = Credentials.load(credentials_path_for(config_path))
-    assert creds.for_ward("Primary").key == "keep-me-1234"
-    assert creds.for_ward("Primary").channel_id == "UCbLlSmx8Wvg85m8jPgruTuQ"
-
-
-def test_key_can_be_explicitly_cleared(tmp_path, streamer, discovery):
-    app, config_path = _setup_app(tmp_path, streamer, discovery)
-    headers = _basic("admin", "hunter2")
-    with TestClient(app) as c:
-        c.post("/api/ward-credentials",
-               data={"ward": "Primary", "key": "bye-1234", "channel_id": ""}, headers=headers)
-        c.post("/api/ward-credentials",
-               data={"ward": "Primary", "key": "-", "channel_id": ""}, headers=headers)
-    assert Credentials.load(credentials_path_for(config_path)).for_ward("Primary").key == ""
-
-
-def test_rejects_a_bad_channel_id(tmp_path, streamer, discovery):
-    app, _ = _setup_app(tmp_path, streamer, discovery)
-    with TestClient(app) as c:
-        r = c.post("/api/ward-credentials",
-                   data={"ward": "Primary", "key": "", "channel_id": "not-a-channel"},
-                   headers=_basic("admin", "hunter2"))
-    assert r.status_code == 400
-    assert "channel ID" in r.json()["detail"]
-
-
-def test_rejects_a_ward_not_in_config(tmp_path, streamer, discovery):
-    """Wards are enumerated in config.toml; this page must not invent them."""
-    app, config_path = _setup_app(tmp_path, streamer, discovery)
-    with TestClient(app) as c:
-        r = c.post("/api/ward-credentials",
-                   data={"ward": "Nonexistent", "key": "x", "channel_id": ""},
-                   headers=_basic("admin", "hunter2"))
-    assert r.status_code == 400
-    assert not credentials_path_for(config_path).exists()
-
-
-def test_setup_routes_require_auth(tmp_path, streamer, discovery):
-    app, _ = _setup_app(tmp_path, streamer, discovery)
-    with TestClient(app) as c:
-        assert c.get("/setup").status_code == 401
-        assert c.post("/api/ward-credentials", data={"ward": "Primary"}).status_code == 401
+def test_ward_setup_page_is_gone(client):
+    assert client.get("/setup", headers=_basic("admin", "hunter2")).status_code == 404
 
 
 from ndi_rmtp.broadcasts import PrepareError, Prepared, YouTubeServices
@@ -639,25 +528,6 @@ from ndi_rmtp.youtube_auth import FlowState
 from ndi_rmtp.youtube_api import YouTubeError
 
 
-def test_setup_hides_youtube_when_disabled(tmp_path, config, streamer, discovery, yt):
-    c = _yt_client(tmp_path, config, streamer, discovery, yt, enabled=False, linked=False)
-    assert "Connect YouTube" not in c.get("/setup", headers=AUTH).text
-    assert c.post("/api/youtube/connect", data={"ward": "Primary"}, headers=AUTH).status_code == 404
-
-
-def test_setup_shows_connect_for_unlinked_ward(tmp_path, config, streamer, discovery, yt):
-    c = _yt_client(tmp_path, config, streamer, discovery, yt, linked=False)
-    assert "Connect YouTube" in c.get("/setup", headers=AUTH).text
-
-
-def test_setup_shows_connected_channel_and_never_tokens(tmp_path, config, streamer, discovery, yt):
-    c = _yt_client(tmp_path, config, streamer, discovery, yt, yt_channel_title="Ward Channel",
-                   yt_refresh_token="RT-SENTINEL-9f3")
-    html = c.get("/setup", headers=AUTH).text
-    assert "Ward Channel" in html and "Disconnect" in html
-    assert "RT-SENTINEL-9f3" not in html and "api-key" not in html
-
-
 def test_connect_begins_device_flow(tmp_path, config, streamer, discovery, yt):
     yt.flows.begin = AsyncMock(return_value=FlowState("pending", "ABCD-EFGH", "https://www.google.com/device", 1800))
     c = _yt_client(tmp_path, config, streamer, discovery, yt, linked=False)
@@ -691,25 +561,9 @@ def test_privacy_saves_and_validates(tmp_path, config, streamer, discovery, yt):
     assert c.post("/api/youtube/privacy", data={"ward": "Primary", "privacy": "secret"}, headers=AUTH).status_code == 400
 
 
-def test_streams_page_404_when_disabled(tmp_path, config, streamer, discovery, yt):
-    c = _yt_client(tmp_path, config, streamer, discovery, yt, enabled=False)
-    assert c.get("/streams", headers=AUTH).status_code == 404
-
-
-def test_streams_api_lists_linked_wards(tmp_path, config, streamer, discovery, yt):
-    yt.manager.past_streams = AsyncMock(return_value=[{"id": "v1", "title": "T", "kept": False}])
-    yt.manager.last_sweep = {"at": None, "error": None}
-    c = _yt_client(tmp_path, config, streamer, discovery, yt, yt_channel_title="C")
-    data = c.get("/api/youtube/streams", headers=AUTH).json()
-    assert data["wards"][0]["ward"] == "Primary" and data["wards"][0]["streams"][0]["id"] == "v1"
-
-
-def test_streams_api_reports_per_ward_error(tmp_path, config, streamer, discovery, yt):
-    yt.manager.past_streams = AsyncMock(side_effect=YouTubeError("backendError", 500))
-    yt.manager.last_sweep = {"at": None, "error": None}
+def test_past_streams_page_is_gone(tmp_path, config, streamer, discovery, yt):
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
-    row = c.get("/api/youtube/streams", headers=AUTH).json()["wards"][0]
-    assert row["streams"] == [] and "backendError" in row["error"]
+    assert c.get("/streams", headers=AUTH).status_code == 404
 
 
 def test_keep_and_delete(tmp_path, config, streamer, discovery, yt):
@@ -725,16 +579,7 @@ def test_keep_and_delete(tmp_path, config, streamer, discovery, yt):
 def test_index_renders_with_youtube_enabled(tmp_path, config, streamer, discovery, yt):
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
     html = c.get("/", headers=AUTH).text
-    assert 'id="yt-api-card"' in html and "/streams" in html
-
-
-def test_streams_api_survives_token_refresh_failure(tmp_path, config, streamer, discovery, yt):
-    from ndi_rmtp.youtube_auth import AuthError
-    yt.manager.past_streams = AsyncMock(side_effect=AuthError("token refresh failed: HTTP 401"))
-    yt.manager.last_sweep = {"at": None, "error": None}
-    c = _yt_client(tmp_path, config, streamer, discovery, yt)
-    row = c.get("/api/youtube/streams", headers=AUTH).json()["wards"][0]
-    assert "401" in row["error"]
+    assert 'id="pick-step"' in html and 'href="/streams"' not in html
 
 
 def test_delete_now_youtube_failure_is_502(tmp_path, config, streamer, discovery, yt):
@@ -834,11 +679,13 @@ def test_start_passes_picked_broadcast_and_title(tmp_path, config, streamer, dis
     assert c.get("/api/start/progress", headers=AUTH).json()["done"]["youtube"] == "Using the picked broadcast"
 
 
-def test_broadcasts_api_lists_choices_and_default_title(tmp_path, config, streamer, discovery, yt):
-    yt.manager.choices = AsyncMock(return_value=[{"id": "b1", "title": "T"}])
+def test_broadcasts_api_lists_choices_past_and_default_title(tmp_path, config, streamer, discovery, yt):
+    yt.manager.overview = AsyncMock(return_value={"broadcasts": [{"id": "b1", "title": "T"}], "past": [{"id": "v1"}]})
+    yt.manager.last_sweep = {"at": None, "error": None}
     c = _yt_client(tmp_path, config, streamer, discovery, yt, yt_channel_title="C")
     data = c.get("/api/youtube/broadcasts", params={"ward": "Primary"}, headers=AUTH).json()
-    assert data["broadcasts"] == [{"id": "b1", "title": "T"}] and data["channel_title"] == "C"
+    assert data["broadcasts"] == [{"id": "b1", "title": "T"}] and data["past"] == [{"id": "v1"}]
+    assert data["channel_title"] == "C"
     assert data["default_title"].startswith("Primary Sacrament - ")
 
 
@@ -848,7 +695,7 @@ def test_broadcasts_api_refuses_unconnected_ward(tmp_path, config, streamer, dis
 
 
 def test_broadcasts_api_youtube_failure_is_502(tmp_path, config, streamer, discovery, yt):
-    yt.manager.choices = AsyncMock(side_effect=YouTubeError("backendError", 500))
+    yt.manager.overview = AsyncMock(side_effect=YouTubeError("backendError", 500))
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
     assert c.get("/api/youtube/broadcasts", params={"ward": "Primary"}, headers=AUTH).status_code == 502
 
@@ -857,3 +704,47 @@ def test_index_tells_the_page_which_wards_are_connected(tmp_path, config, stream
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
     html = c.get("/", headers=AUTH).text
     assert '"Primary": {"connected": true' in html
+
+
+def _ptz_client(tmp_path, streamer, discovery, nudge_ms=150):
+    config = Config(
+        auth=AuthConfig(username="admin", password="hunter2"),
+        ptz=PtzConfig(nudge_ms=nudge_ms),
+    )
+    config_path = tmp_path / "config.toml"
+    config.save(config_path)
+    ptz = MagicMock()
+    ptz.pan_tilt = AsyncMock()
+    ptz.zoom = AsyncMock()
+    app = build_app(config_path=config_path, streamer=streamer, discovery=discovery, ptz=ptz)
+    return TestClient(app), ptz
+
+
+def test_ptz_nudge_pans_then_stops_after_configured_time(tmp_path, streamer, discovery):
+    """A tap is timed server-side so phone latency can't stretch it."""
+    client, ptz = _ptz_client(tmp_path, streamer, discovery, nudge_ms=150)
+    t0 = time.monotonic()
+    r = client.post("/api/ptz/nudge", data={"pan": "0.3", "tilt": "0"},
+                    headers=_basic("admin", "hunter2"))
+    assert r.status_code == 200
+    assert time.monotonic() - t0 >= 0.15
+    assert ptz.pan_tilt.await_args_list == [call(0.3, 0.0), call(0.0, 0.0)]
+    ptz.zoom.assert_not_awaited()
+
+
+def test_ptz_nudge_zoom(tmp_path, streamer, discovery):
+    client, ptz = _ptz_client(tmp_path, streamer, discovery, nudge_ms=10)
+    r = client.post("/api/ptz/nudge", data={"zoom": "-0.2"},
+                    headers=_basic("admin", "hunter2"))
+    assert r.status_code == 200
+    assert ptz.zoom.await_args_list == [call(-0.2), call(0.0)]
+    ptz.pan_tilt.assert_not_awaited()
+
+
+def test_ptz_nudge_stops_even_if_interrupted(tmp_path, streamer, discovery):
+    client, ptz = _ptz_client(tmp_path, streamer, discovery, nudge_ms=10)
+    with patch("ndi_rmtp.app.asyncio.sleep", AsyncMock(side_effect=RuntimeError("boom"))):
+        with pytest.raises(RuntimeError):
+            client.post("/api/ptz/nudge", data={"pan": "0.3"},
+                        headers=_basic("admin", "hunter2"))
+    assert ptz.pan_tilt.await_args_list[-1] == call(0.0, 0.0)

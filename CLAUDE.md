@@ -143,8 +143,8 @@ choice.
 ### Stream keys live in `credentials.toml`, not `config.toml`
 
 Wards are **enumerated** in `config.toml` (`name`, `sacrament_image`) and can
-only be added or renamed there. But `key` and `channel_id` are entered on
-`/setup` and stored device-locally in `credentials.toml` beside it, which
+only be added or renamed there. `credentials.toml` beside it holds device-local
+values (YouTube sign-ins, and keys pasted on the since-removed `/setup` page) and
 overlays whatever the deployed config holds.
 
 The split exists because `install.sh` replaces `config.toml` **wholesale** on a
@@ -161,18 +161,14 @@ Two asymmetries to preserve:
   Without that, any ordinary save — and the UI saves on nearly every request to
   persist quality / active_ward / last_source — would copy device-local secrets
   into the deployed file. There is a test for exactly this.
-- **A blank key means "leave alone", not "erase".** The form never shows the
-  current key, so an untouched field must not wipe it; editing only the channel
-  ID would otherwise take a ward off the air. Erasing is explicit (`key="-"`).
 
-Keys are **write-only** in the UI: `/setup` renders only the last 4 characters
-(the same way `CONFIG_CHANGELOG.md` identifies keys) and no endpoint ever
-returns a full key. The page warns when `[auth] enabled = false`, since anyone
-on the LAN could then overwrite a key and take a ward off the air.
+No endpoint ever returns a full key. There is no UI for entering keys any more:
+a ward either connects YouTube (the key comes from the API) or Skips with the key
+from config/credentials.
 
 ### YouTube integration (OAuth) creates the broadcast before the encoder
 
-Opt-in per ward. A ward signs in once on `/setup` via Google's device flow; its
+Opt-in per ward. A ward signs in once from the stream page's connect step (Google's device flow); its
 refresh token, channel and ingest stream live in `credentials.toml` (`yt_*`
 fields). On connect it binds to the existing stream behind the ward's pasted key
 (`liveStreams.list`), so one key serves API, fallback and OBS; it creates a new
@@ -187,6 +183,9 @@ whole feature and every ward streams from its pasted key as before. Setup:
   the ingest key, create the broadcast in Studio by hand).
 - Broadcasts use `enableAutoStop=false` so the auto-restart backoff (up to 60 s)
   can't end one; `finish` runs only on an explicit Stop.
+- Stop doesn't complete the broadcast for 10 min (`FINISH_DELAY_S`) so a mistaken
+  Stop can restart into it. Starting anything else, or disconnecting, ends it at once;
+  the sweep ends any of ours left live after a restart lost the timer.
 - A marked, bound broadcast scheduled within 12 h is reused (failed Start,
   crash, restart). Older `active` ones are completed first, never reused.
 - Retention deletes only broadcasts whose description carries

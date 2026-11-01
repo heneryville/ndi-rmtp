@@ -1,4 +1,4 @@
-// Google device-flow sign-in, shared by /setup and the stream page's connect step.
+// Google device-flow sign-in, used by the stream page's connect step.
 async function ytConnect(ward, onCode) {
   const r = await fetch("/api/youtube/connect", { method: "POST", body: new URLSearchParams({ ward }) });
   let st = await r.json().catch(() => ({}));

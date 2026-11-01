@@ -168,15 +168,20 @@ That's it. You can close the browser tab.
 
 ### Wards connected to YouTube
 
-If your ward has been connected on **Ward setup**, you don't need YouTube Studio at all:
+Press **Next** after choosing the ward:
 
-- Press **Start**. The appliance creates today's broadcast, and the page shows
-  **✓ Live on YouTube** with a **Copy link** button once viewers can see it.
-- **Stop** ends the broadcast on YouTube.
+- **Not connected yet?** Press **Connect YouTube** and follow the code shown, signing in
+  as the ward's YouTube account. Or press **Skip** to stream with the saved key and create
+  the broadcast in YouTube Studio yourself.
+- **Connected:** pick a stream that's already scheduled, or name a new one (it defaults to
+  today's date), then press **Start**. The page shows **✓ Live on YouTube** with a
+  **Copy link** button once viewers can see it.
+- **Stop** keeps the broadcast open for 10 minutes, so if you stopped by mistake, press
+  **Next** and Start the same stream again. After 10 minutes it ends on YouTube.
 - If Start says YouTube couldn't create the broadcast, press **Start without YouTube
   setup** and create the broadcast in YouTube Studio the old way.
-- Recordings delete themselves 7 days after the meeting. To keep one, open
-  **Past streams** at the bottom of the page and press **Keep**.
+- Recordings delete themselves 7 days after the meeting. To keep one, press **Keep** under
+  **Past streams** on the same page.
 
 ---
 

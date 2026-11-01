@@ -113,9 +113,28 @@
 
   // NDI PTZ motion is continuous: a non-zero speed starts the camera moving
   // and it keeps going until something sends zero. Hence press-and-hold.
-  function bindHoldButton(btn, onPress, onRelease) {
-    const start = (e) => { e.preventDefault(); onPress(); };
-    const end   = (e) => { e.preventDefault(); onRelease(); };
+  // A release within TAP_MS is a tap, which the server turns into a fixed nudge.
+  const TAP_MS = 250;
+
+  // Parallel fetches can land a press's stop before its start on a slow phone,
+  // leaving the camera moving; send motion commands strictly in order.
+  let motionChain = Promise.resolve();
+  function sendMotion(url, fields) {
+    motionChain = motionChain.then(() => postForm(url, fields));
+  }
+
+  function bindHoldButton(btn, onTap, onPress, onRelease) {
+    let tapTimer = null, held = false;
+    const start = (e) => {
+      e.preventDefault();
+      if (tapTimer || held) return;
+      tapTimer = setTimeout(() => { tapTimer = null; held = true; onPress(); }, TAP_MS);
+    };
+    const end = (e) => {
+      e.preventDefault();
+      if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; onTap(); }
+      else if (held) { held = false; onRelease(); }
+    };
     btn.addEventListener("mousedown", start);
     btn.addEventListener("touchstart", start, {passive: false});
     btn.addEventListener("mouseup", end);
@@ -125,22 +144,26 @@
   }
 
   for (const b of document.querySelectorAll(".ptz-arrow")) {
+    const dir = () => ({
+      pan:  Number(b.dataset.pan)  * _ptzMoveSpeed,
+      tilt: Number(b.dataset.tilt) * _ptzMoveSpeed,
+    });
     bindHoldButton(b,
-      () => postForm("/api/ptz/pan_tilt", {
-        pan:  Number(b.dataset.pan)  * _ptzMoveSpeed,
-        tilt: Number(b.dataset.tilt) * _ptzMoveSpeed,
-      }),
-      () => postForm("/api/ptz/pan_tilt", { pan: 0, tilt: 0 })
+      () => sendMotion("/api/ptz/nudge", dir()),
+      () => sendMotion("/api/ptz/pan_tilt", dir()),
+      () => sendMotion("/api/ptz/pan_tilt", { pan: 0, tilt: 0 })
     );
   }
   for (const b of document.querySelectorAll(".ptz-zoom-btn")) {
+    const speed = () => Number(b.dataset.zoom) * _ptzMoveSpeed;
     bindHoldButton(b,
-      () => postForm("/api/ptz/zoom", { speed: Number(b.dataset.zoom) * _ptzMoveSpeed }),
-      () => postForm("/api/ptz/zoom", { speed: 0 })
+      () => sendMotion("/api/ptz/nudge", { zoom: speed() }),
+      () => sendMotion("/api/ptz/zoom", { speed: speed() }),
+      () => sendMotion("/api/ptz/zoom", { speed: 0 })
     );
   }
   document.getElementById("ptz-stop").addEventListener("click",
-    () => postForm("/api/ptz/stop"));
+    () => sendMotion("/api/ptz/stop"));
 
   // ---- Source picker (camera.html only) ----------------------------------
 

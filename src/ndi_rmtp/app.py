@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 from . import youtube
 from .broadcasts import PrepareError, YouTubeServices, broadcast_title
 from .auth import make_auth_dependency
-from .config import CREDENTIALS_LOCK, PRIVACY_CHOICES, Config, Credentials, credentials_path_for, update_ward_credentials
+from .config import PRIVACY_CHOICES, Config, Credentials, credentials_path_for, update_ward_credentials
 from .ndi import NDIDiscovery
 from .streamer import Streamer
 from .youtube import LivenessChecker
@@ -60,29 +60,6 @@ def _read_cpu_temp_c() -> Optional[float]:
         return round(millideg / 1000, 1)
     except (OSError, ValueError):
         return None
-
-
-def _mask_key(key: str) -> str:
-    """Show only enough of a stream key to tell two apart.
-
-    Never send the full value to a browser: the page is reachable by anyone on
-    the LAN when Basic auth is off, and an operator never needs to read a key
-    back — they copy it from YouTube Studio and paste it in.
-    """
-    key = (key or "").strip()
-    if not key or key.startswith("REPLACE_WITH"):
-        return ""
-    return f"…{key[-4:]}" if len(key) > 4 else "…"
-
-
-def _yt_setup_fields(wc) -> dict:
-    """What /setup may show about a ward's YouTube link; never tokens or keys."""
-    return {
-        "yt_connected": wc.yt_connected,
-        "yt_needs_reconnect": wc.yt_needs_reconnect,
-        "yt_channel_title": wc.yt_channel_title,
-        "privacy": wc.privacy,
-    }
 
 
 def _clamp_speed(v: float) -> float:
@@ -191,87 +168,6 @@ def build_app(
             {"config": get_config()},
         )
 
-    @app.get("/setup", response_class=HTMLResponse, dependencies=[Depends(require_auth)])
-    def setup(request: Request):
-        """Per-ward stream key + channel ID, for the Stake Technology Specialist.
-
-        Wards themselves are still enumerated in config.toml; this page only
-        edits the two values a human has to copy out of YouTube Studio.
-        """
-        cfg = get_config()
-        creds = Credentials.load(credentials_path_for(config_path))
-        wards = [
-            {
-                **_yt_setup_fields(creds.for_ward(w.name)),
-                "name": w.name,
-                # Never send a key to the browser. The last 4 characters are
-                # enough to tell two keys apart — CONFIG_CHANGELOG.md already
-                # identifies keys that way — and are what an operator can check
-                # against YouTube Studio without the secret leaving the device.
-                "key_hint": _mask_key(w.key),
-                "has_key": bool(w.key) and not w.key.startswith("REPLACE_WITH"),
-                "key_is_local": bool(creds.for_ward(w.name).key),
-                "channel_id": w.channel_id,
-            }
-            for w in cfg.stream.wards
-        ]
-        return templates.TemplateResponse(
-            request,
-            "setup.html",
-            {
-                "config": cfg,
-                "wards": wards,
-                "credentials_path": str(credentials_path_for(config_path)),
-                # Anyone on the LAN can reach this page when Basic auth is off.
-                # Keys are write-only so nothing leaks, but a stranger could
-                # still overwrite them, which takes a ward off the air.
-                "auth_disabled": not cfg.auth.enabled,
-                "youtube_enabled": youtube_services is not None and cfg.youtube.enabled,
-                "privacy_choices": PRIVACY_CHOICES,
-            },
-        )
-
-    @app.post("/api/ward-credentials", dependencies=[Depends(require_auth)])
-    def api_ward_credentials(
-        ward: str = Form(...),
-        key: str = Form(""),
-        channel_id: str = Form(""),
-    ):
-        cfg = get_config()
-        if cfg.stream.find_ward(ward) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"No ward named {ward!r} on this appliance. Wards are listed in config.toml.",
-            )
-        channel_id = channel_id.strip()
-        if channel_id and not youtube.valid_channel_id(channel_id):
-            raise HTTPException(
-                status_code=400,
-                detail="That doesn't look like a channel ID. It starts with "
-                       "'UC' and is 24 characters — copy it from the Studio address bar.",
-            )
-
-        creds_path = credentials_path_for(config_path)
-        # A blank key means "leave it alone", not "erase it" — the form never
-        # shows the current key, so an untouched field must not wipe it. Erasing
-        # is a separate, explicit action (send key="-").
-        new_key = None
-        if key == "-":
-            new_key = ""
-        elif key.strip():
-            new_key = key.strip()
-        with CREDENTIALS_LOCK:
-            creds = Credentials.load(creds_path)
-            creds.set_ward(ward, key=new_key, channel_id=channel_id)
-            creds.save(creds_path)
-        logger.info(
-            "updated credentials for ward %r (key %s, channel_id %s)",
-            ward,
-            "changed" if new_key is not None else "unchanged",
-            "set" if channel_id else "cleared",
-        )
-        return {"ok": True, "ward": ward}
-
     def _require_youtube_ward(ward: str) -> Config:
         cfg = get_config()
         if youtube_services is None or not cfg.youtube.enabled:
@@ -317,36 +213,12 @@ def build_app(
         if wc is None or not wc.yt_connected:
             raise HTTPException(status_code=409, detail="This ward isn't connected to YouTube.")
         try:
-            rows = await youtube_services.manager.choices(ward)
+            data = await youtube_services.manager.overview(ward)
         except _YT_FAILURES as e:
             raise HTTPException(status_code=502, detail=f"Couldn't load this ward's YouTube streams ({e}).")
         return {"channel_title": wc.yt_channel_title, "default_title": broadcast_title(ward, date.today()),
-                "broadcasts": rows}
-
-    @app.get("/streams", response_class=HTMLResponse, dependencies=[Depends(require_auth)])
-    def streams_page(request: Request):
-        cfg = get_config()
-        if youtube_services is None or not cfg.youtube.enabled:
-            raise HTTPException(status_code=404)
-        return templates.TemplateResponse(request, "streams.html", {"config": cfg})
-
-    @app.get("/api/youtube/streams", dependencies=[Depends(require_auth)])
-    async def api_youtube_streams():
-        cfg = get_config()
-        if youtube_services is None or not cfg.youtube.enabled:
-            raise HTTPException(status_code=404)
-        rows = []
-        for w in cfg.stream.wards:
-            wc = _yt_ward(cfg, w.name)
-            if wc is None:
-                continue
-            row = {"ward": w.name, "channel_title": wc.yt_channel_title, "streams": [], "error": None}
-            try:
-                row["streams"] = await youtube_services.manager.past_streams(w.name)
-            except _YT_FAILURES as e:
-                row["error"] = str(e) or type(e).__name__
-            rows.append(row)
-        return {"wards": rows, "last_sweep": youtube_services.manager.last_sweep}
+                "privacy": wc.privacy, "privacy_choices": PRIVACY_CHOICES,
+                "last_sweep": youtube_services.manager.last_sweep, **data}
 
     @app.post("/api/youtube/streams/{video_id}/keep", dependencies=[Depends(require_auth)])
     def api_youtube_keep(video_id: str, ward: str = Form(...), keep: bool = Form(...)):
@@ -563,6 +435,26 @@ def build_app(
         if ptz is None:
             raise HTTPException(status_code=503, detail="Camera controls are unavailable. Make sure the camera is connected on the network.")
         await ptz.zoom(_clamp_speed(speed))
+        return {"ok": True}
+
+    @app.post("/api/ptz/nudge", dependencies=[Depends(require_auth)])
+    async def api_ptz_nudge(pan: float = Form(0.0), tilt: float = Form(0.0), zoom: float = Form(0.0)):
+        if ptz is None:
+            raise HTTPException(status_code=503, detail="Camera controls are unavailable. Make sure the camera is connected on the network.")
+        # Timed here, not by the browser, so a slow phone can't stretch a tap.
+        seconds = get_config().ptz.nudge_ms / 1000
+        if zoom:
+            try:
+                await ptz.zoom(_clamp_speed(zoom))
+                await asyncio.sleep(seconds)
+            finally:
+                await ptz.zoom(0.0)
+        else:
+            try:
+                await ptz.pan_tilt(_clamp_speed(pan), _clamp_speed(tilt))
+                await asyncio.sleep(seconds)
+            finally:
+                await ptz.pan_tilt(0.0, 0.0)
         return {"ok": True}
 
     @app.post("/api/ptz/stop", dependencies=[Depends(require_auth)])

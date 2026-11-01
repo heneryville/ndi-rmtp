@@ -31,7 +31,7 @@ def _json(resp: httpx.Response) -> dict:
 
 
 class ReauthRequired(Exception):
-    """The ward's refresh token is missing or rejected; it must reconnect on /setup."""
+    """The ward's refresh token is missing or rejected; it must connect again."""
 
 
 class AuthError(Exception):
@@ -144,7 +144,7 @@ class DeviceFlows:
         return st
 
     async def _run(self, ward: str, device_code: str, interval: float) -> None:
-        # A crashed poll would leave /setup showing "pending" forever.
+        # A crashed poll would leave the connect step showing "pending" forever.
         try:
             await self._poll(ward, device_code, interval)
         except asyncio.CancelledError:

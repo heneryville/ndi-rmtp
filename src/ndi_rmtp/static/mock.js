@@ -44,6 +44,7 @@
   // `?yt=api` fakes every ward signed in to YouTube; `?yt=connect` fakes none, with a sign-in that succeeds.
   const ytParam = params.get("yt");
   mock.ytConnected = ytParam === "api";
+  mock.kept = {}; mock.deletedPast = new Set(); mock.stoppedAt = null;
   const wardsYt = document.getElementById("wards-yt");
   if (wardsYt && (ytParam === "api" || ytParam === "connect")) {
     document.body.dataset.flow = "yt";
@@ -142,6 +143,14 @@
       return { status: 200, json: { state: done ? "connected" : "pending", user_code: "MOCK-CODE",
         verification_url: "https://www.google.com/device", expires_in_s: 1800, message: "" } };
     }
+    if (u.startsWith("/api/youtube/privacy")) { mock.privacy = formBody && formBody.get("privacy"); return { status: 200, json: { ok: true } }; }
+    if (u.startsWith("/api/youtube/disconnect")) { mock.ytConnected = false; mock.connectAt = null; return { status: 200, json: { ok: true } }; }
+    if (u.startsWith("/api/youtube/streams/")) {
+      const id = decodeURIComponent(u.split("/")[4]);
+      if (u.endsWith("/keep")) mock.kept[id] = formBody && formBody.get("keep") === "true";
+      if (u.endsWith("/delete")) mock.deletedPast.add(id);
+      return { status: 200, json: { ok: true } };
+    }
     if (u.startsWith("/api/youtube/broadcasts")) {
       if (params.get("fail") === "picks") return { status: 502, json: { detail: "Couldn't load this ward's YouTube streams (quotaExceeded)." } };
       const day = (offset, h) => { const d = new Date(); d.setDate(d.getDate() + offset); d.setHours(h, 0, 0, 0); return d.toISOString(); };
@@ -149,10 +158,17 @@
       const today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
       return { status: 200, json: {
         channel_title: "Mock Ward Channel", default_title: `${ward} Sacrament - ${today}`,
+        privacy: mock.privacy || "unlisted", privacy_choices: ["public", "unlisted", "private"],
         broadcasts: params.get("picks") === "0" ? [] : [
           { id: "mockToday", title: `${ward} Sacrament - ${today}`, status: "ready", privacy: "unlisted", scheduled_start: day(0, 10), watch_url: "" },
           { id: "mockConf", title: "Stake Conference", status: "ready", privacy: "public", scheduled_start: day(7, 10), watch_url: "" },
-        ],
+        ].concat(mock.stoppedAt && Date.now() - mock.stoppedAt < 600000 ? [{ id: "mockStopped", title: `${ward} Sacrament - ${today}`,
+          status: "live", privacy: "unlisted", scheduled_start: day(0, 9), watch_url: "", ending_at: new Date(mock.stoppedAt + 600000).toISOString() }] : []),
+        past: [
+          { id: "mockPast1", title: `${ward} Sacrament - Oct 25, 2026`, privacy: "unlisted", ended_at: day(-7, 11), delete_on: day(0, 11).slice(0, 10), watch_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+          { id: "mockPast2", title: `${ward} Sacrament - Oct 18, 2026`, privacy: "unlisted", ended_at: day(-14, 11), delete_on: null, watch_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+        ].filter(v => !mock.deletedPast.has(v.id)).map(v => ({ ...v, kept: v.id in mock.kept ? mock.kept[v.id] : v.id === "mockPast2" })),
+        last_sweep: { at: day(0, 6), error: null },
       } };
     }
     if (u.startsWith("/api/youtube")) {
@@ -205,6 +221,7 @@
     }
     if (u.startsWith("/api/stop") && method === "POST") {
       mock.state = "STOPPING";
+      if (mock.ytConnected) mock.stoppedAt = Date.now();
       setTimeout(() => { mock.state = "IDLE"; mock.started_at = null; mock.muted = false; mock.sacrament = false; mock.last_preset_recall = null; }, 1000);
       return { status: 200, json: { ok: true } };
     }
@@ -223,7 +240,7 @@
       if (idx >= 0) mock.last_preset_recall = mock.presets[idx];
       return { status: 200, json: { ok: true } };
     }
-    if (u.startsWith("/api/ptz/pan_tilt") || u.startsWith("/api/ptz/zoom") || u.startsWith("/api/ptz/stop")) {
+    if (u.startsWith("/api/ptz/pan_tilt") || u.startsWith("/api/ptz/zoom") || u.startsWith("/api/ptz/stop") || u.startsWith("/api/ptz/nudge")) {
       return { status: 200, json: { ok: true } };
     }
     if (u.startsWith("/api/config") && method === "POST") {

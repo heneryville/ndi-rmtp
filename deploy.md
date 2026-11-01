@@ -7,9 +7,8 @@ routine "push my changes to a live appliance" flow.
 
 ## Stream keys are no longer part of a deploy
 
-Stream keys and YouTube channel IDs are entered by a human on the appliance's
-**`/setup`** page and stored device-locally in `credentials.toml`, beside the
-Pi's `config.toml`. Nothing in this runbook touches that file, and `install.sh`
+YouTube sign-ins (and any stream keys pasted on the old `/setup` page) are stored
+device-locally in `credentials.toml`, beside the Pi's `config.toml`. Nothing in this runbook touches that file, and `install.sh`
 must never write, copy or delete it.
 
 That means a deploy can no longer take a ward off the air by clobbering its key
@@ -19,12 +18,8 @@ git-ignored `config.<deployment>.toml` is now safe to deploy from: it installs
 placeholder keys, and `credentials.toml` overrides them.
 
 Wards themselves are still enumerated in the config file. **Adding or renaming
-a ward is still a config deploy** — and after a rename, its key must be
-re-entered on `/setup`, because credentials are keyed by ward name.
-
-To check what an appliance has: open `/setup`. Keys are never displayed, only
-their last 4 characters, which is enough to match against YouTube Studio and
-against the suffixes recorded in `CONFIG_CHANGELOG.md`.
+a ward is still a config deploy** — and after a rename, the ward must connect
+YouTube again, because credentials are keyed by ward name.
 
 ## 0. Before every deploy: bump the config version
 

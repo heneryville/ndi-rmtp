@@ -22,11 +22,11 @@ A ward that doesn't connect can still stream with a pasted stream key.
 
 ## Connecting a ward
 
-1. On the appliance, open **Ward setup** and choose **Connect YouTube**.
+1. On the appliance, pick the ward, press **Next**, and choose **Connect YouTube**.
 2. Go to [google.com/device](https://www.google.com/device) and enter the code shown.
 3. Sign in as the ward's YouTube account and choose its channel.
 
-To disconnect, use **Disconnect YouTube** on the same page, or
+To disconnect, use **Disconnect from YouTube** on the stream picker, or
 [Google Account permissions](https://myaccount.google.com/permissions).
 
 ## Privacy

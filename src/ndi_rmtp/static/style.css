@@ -648,10 +648,10 @@ body[data-flow="yt"] .plain-only { display: none !important; }
 .pick-past { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .pick-past h3 { margin: 0 0 0.25rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .pick-past .stream-list { margin-top: 0.75rem; }
-.btn-danger-outline {
-  display: block; width: 100%; margin-top: 1.25rem; min-height: 44px;
-  background: transparent; color: #f87171; border: 1px solid var(--danger-2); border-radius: 8px;
-  font: inherit; font-weight: 600; font-size: 0.9rem; cursor: pointer;
+.link-quiet {
+  display: block; margin: 1.5rem auto 0; padding: 0.25rem; min-height: 0;
+  background: none; border: 0; color: var(--muted);
+  font: inherit; font-size: 0.75rem; text-decoration: underline; cursor: pointer;
 }
 .btn-danger {
   display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1rem;

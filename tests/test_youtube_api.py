@@ -161,5 +161,5 @@ async def test_broadcast_switches_off_optional_features():
         return httpx.Response(200, json=_bc())
     await _client(handler).create_broadcast("W", title="T", description="D", privacy="public",
                                             start=datetime(2026, 10, 11, 16, tzinfo=timezone.utc))
-    assert seen["cd"]["enableDvr"] is False
+    assert seen["cd"]["enableDvr"] is True
     assert seen["cd"]["enableClosedCaptions"] is False

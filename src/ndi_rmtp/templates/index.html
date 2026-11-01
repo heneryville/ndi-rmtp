@@ -196,7 +196,7 @@
         <p class="hint">Deleted from YouTube 7 days after the meeting unless kept. <span id="pick-sweep"></span></p>
         <ul class="stream-list" id="pick-past-list"></ul>
       </div>
-      <button type="button" class="btn-danger-outline" id="yt-disconnect-btn">Disconnect from YouTube</button>
+      <button type="button" class="link-quiet" id="yt-disconnect-btn">Disconnect this ward from YouTube</button>
     </section>
 
     <dialog class="warn-dialog" id="disconnect-dialog">
@@ -847,6 +847,11 @@
       connectBtn.disabled = false;
     });
 
+    const PRIVACY_LABELS = {
+      public: "Public — anyone can find it on YouTube",
+      unlisted: "Unlisted — only people with the link",
+      private: "Private — only the ward's YouTube account",
+    };
     const PICK_STATUS = { live: "Live now", liveStarting: "Going live", testing: "Testing", testStarting: "Testing",
                           ready: "Scheduled", created: "Scheduled" };
     function pickWhen(iso) {
@@ -875,7 +880,7 @@
       pick.defaultTitle = data.default_title;
       if (!pick.title.value || pick.title.dataset.auto === "true") { pick.title.value = data.default_title; pick.title.dataset.auto = "true"; }
       pick.privacy.innerHTML = (data.privacy_choices || []).map(c =>
-        `<option value="${escapeHtml(c)}" ${c === data.privacy ? "selected" : ""}>${escapeHtml(c[0].toUpperCase() + c.slice(1))}</option>`).join("");
+        `<option value="${escapeHtml(c)}" ${c === data.privacy ? "selected" : ""}>${escapeHtml(PRIVACY_LABELS[c] || c)}</option>`).join("");
       // A stream stopped in the last 10 minutes is the likeliest pick, so it goes first.
       const rows = (data.broadcasts || []).slice().sort((a, b) => Boolean(b.ending_at) - Boolean(a.ending_at));
       pick.note.textContent = rows.length

@@ -140,8 +140,8 @@ class YouTubeClient:
                 "enableAutoStop": False,
                 "monitorStream": {"enableMonitorStream": False},
                 "latencyPreference": "normal",
-                # As few viewer features as possible; chat and comments have no API switch.
-                "enableDvr": False,
+                # Chat and comments have no API switch; only Studio (per broadcast) controls them.
+                "enableDvr": True,
                 "enableClosedCaptions": False,
             },
         })

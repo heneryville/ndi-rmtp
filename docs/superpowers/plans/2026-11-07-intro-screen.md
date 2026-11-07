@@ -54,19 +54,19 @@
 ### Task 2: Hymn list and fetcher
 
 **Files:**
-- Create: `scripts/hymns.txt` — one song-page URL per line, `#` comments allowed; ~12 prelude-suitable hymns (e.g. Come, Come, Ye Saints; I Need Thee Every Hour; Abide with Me; 'Tis Eventide; How Great Thou Art; Be Still, My Soul; I Stand All Amazed; Nearer, My God, to Thee; Sweet Hour of Prayer; Where Can I Turn for Peace?; Lord, I Would Follow Thee; I Know That My Redeemer Lives; Love One Another).
+- Existing: `scripts/hymns.txt` — 13 song-page URLs, already checked 2026-11-07 (each has an `AUDIO_ACCOMPANIMENT` asset).
 - Create: `scripts/fetch-hymns.py` (stdlib only: `urllib`, `re`)
 - Modify: `scripts/install.sh` (after the app rsync)
-- Test: `tests/test_fetch_hymns.py`, fixture `tests/fixtures/hymn_page.html` (trimmed real song page containing one accompaniment link and one vocal link)
+- Test: `tests/test_fetch_hymns.py`, fixture `tests/fixtures/hymn_page.html` (trimmed real song page with both `AUDIO_ACCOMPANIMENT` and `AUDIO_VOCAL_CONGREGATION` entries)
 
 **Interfaces:**
-- Produces: `accompaniment_url(html: str) -> str | None` (first `https://assets.churchofjesuschrist.org/…_accompaniment_eng.mp3`); `main(list_path: Path, dest: Path) -> int` — downloads each to `dest/<basename>`, skips existing files, logs and continues on a per-hymn failure, returns 0 if at least one file is present afterwards.
+- Produces: `accompaniment_url(html: str) -> str | None` — the `distributionUrl` of the page's `"assetType":"AUDIO_ACCOMPANIMENT"` entry. Don't match on file names: hosts (`assets.churchofjesuschrist.org`, `media2.ldscdn.org`) and names (`…_accompaniment_eng.mp3`, `…-instrumental-192k-eng.mp3`) vary, and `…_vocal_accompaniment_eng.mp3` is the sung version; `main(list_path: Path, dest: Path) -> int` — downloads each to `dest/<basename>`, skips existing files, logs and continues on a per-hymn failure, returns 0 if at least one file is present afterwards.
 
 - [ ] **Step 1: Write failing tests** — `test_accompaniment_url_picks_accompaniment_not_vocal` (fixture → exact URL), `test_accompaniment_url_none_when_absent`, `test_main_skips_existing` (pre-create the file, monkeypatch `urllib.request.urlopen` to fail if called for it).
 - [ ] **Step 2: Run** `uv run pytest tests/test_fetch_hymns.py -v` — FAIL (module missing). Import via `importlib` from the script path, as the filename has a dash.
-- [ ] **Step 3: Implement**, and fill `hymns.txt` by visiting each page to confirm it has an accompaniment MP3.
+- [ ] **Step 3: Implement.** Send a browser `User-Agent`.
 - [ ] **Step 4: Hook install.sh**: `python3 "$PROJECT_ROOT/scripts/fetch-hymns.py" "$PROJECT_ROOT/scripts/hymns.txt" "$INSTALL_ROOT/hymns" || say "WARNING: hymn download failed; intro will be silent"`. `$INSTALL_ROOT/hymns` sits outside `app/` so `rsync --delete` keeps it.
-- [ ] **Step 5: Run** tests, then `python3 scripts/fetch-hymns.py scripts/hymns.txt /tmp/hymns && ls /tmp/hymns` — expect ~12 MP3s of ~5 MB.
+- [ ] **Step 5: Run** tests, then `python3 scripts/fetch-hymns.py scripts/hymns.txt /tmp/hymns && ls /tmp/hymns` — expect 13 MP3s of 4–8 MB.
 - [ ] **Step 6: Commit** `Hymn list and idempotent accompaniment fetcher`.
 
 ### Task 3: Encoder — intro mode, hymn player, stdin control
@@ -87,7 +87,7 @@ Work in `build/ndi_streamer` of the **main checkout** (the worktree has no `buil
   - `void hymn_restart(HymnPlayer *p)` — next fill starts a new random track.
   - `void hymn_fill(HymnPlayer *p, uint8_t *data, int channel_stride_bytes, int channels, int nb_samples, int sample_rate)` — writes FLTP floats into the NDI v3 audio frame layout; at track end moves to another random track; on any decode error skips that file; silence if nothing decodes.
   - `void hymn_close(HymnPlayer **p)`.
-  Implementation: libavformat demux + decoder, `swr` to FLTP at the frame's rate/channels (re-init when they change), `AVAudioFifo` buffer.
+  Implementation: libavformat demux (`av_find_best_stream` for audio — the MP3s carry an mjpeg cover-art stream) + decoder; files are 44.1 kHz stereo, so `swr` to FLTP at the frame's rate/channels (re-init when they change), `AVAudioFifo` buffer.
 
 - [ ] **Step 1: Replace the two flags with `static volatile sig_atomic_t output_mode`** (`MODE_LIVE 0`, `MODE_SACRAMENT 1`, `MODE_INTRO 2`), initialised from `--start_mode`; start a detached pthread that reads stdin lines and sets it.
 - [ ] **Step 2: Video** — when mode ≠ live, use `sacrament_frame` or `intro_frame` (lazy-loaded like today via `load_image_as_yuv420p`); a mode whose image is missing falls back to live, as sacrament does now.

@@ -159,7 +159,11 @@
         appliance will create and end its broadcasts for you.</p>
       <div class="yt-code" id="connect-code" hidden>
         <p>On a phone or computer, go to <a id="connect-url" target="_blank" rel="noopener"></a>
-          and enter <strong id="connect-value"></strong></p>
+          and enter this code:</p>
+        <div class="device-code">
+          <output id="connect-value" aria-label="Sign-in code"></output>
+          <button type="button" class="btn-secondary" id="connect-copy">Copy code</button>
+        </div>
         <p class="hint">Sign in as this ward's YouTube account and pick its channel. If Google
           warns the app isn't verified, choose Advanced → Continue. <span id="connect-countdown"></span></p>
       </div>
@@ -820,6 +824,13 @@
     document.querySelectorAll(".step-back").forEach(b => b.addEventListener("click", resetSteps));
     document.getElementById("connect-skip").addEventListener("click", startWithoutYouTube);
     pick.skip.addEventListener("click", startWithoutYouTube);
+
+    const connectCopy = document.getElementById("connect-copy");
+    connectCopy.addEventListener("click", () => {
+      const code = document.getElementById("connect-value").textContent;
+      connectCopy.textContent = copyText(code) ? "Copied" : "Select and copy";
+      setTimeout(() => { connectCopy.textContent = "Copy code"; }, 2000);
+    });
 
     const connectBtn = document.getElementById("connect-btn");
     connectBtn.addEventListener("click", async () => {

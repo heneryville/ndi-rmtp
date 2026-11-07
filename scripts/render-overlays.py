@@ -23,8 +23,7 @@ FONTS = OUT / "fonts"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 COPY = {
-    "sacrament": ("The Sacrament", 136,
-                  ("Please join us in a moment of reverence.", "The stream will resume shortly.")),
+    "sacrament": ("Sacrament in Progress", 104, ("Stream will resume when finished.", "")),
     "hold": ("Sacrament Meeting", 112,
              ("The meeting will begin shortly.", "Thank you for joining us.")),
 }
@@ -74,7 +73,7 @@ def card_svg(ward, kind):
     <text x="1220" y="540" font-weight="500" font-size="{size}" fill="#2f4337">{head}</text>
     <g stroke="#b9a172" stroke-width="2"><line x1="1050" y1="610" x2="1180" y2="610"/><line x1="1260" y1="610" x2="1390" y2="610"/></g>
     <circle cx="1220" cy="610" r="7" fill="#b9a172"/>
-    <text font-style="italic" font-size="46" fill="#4b5c51"><tspan x="1220" y="700">{sub1}</tspan><tspan x="1220" y="764">{sub2}</tspan></text>
+    <text font-style="italic" font-size="46" fill="#4b5c51"><tspan x="1220" y="{700 if sub2 else 720}">{sub1}</tspan><tspan x="1220" y="764">{sub2}</tspan></text>
   </g>
 </svg>"""
 

@@ -10,3 +10,14 @@ async function ytConnect(ward, onCode) {
   }
   return st;
 }
+
+// execCommand, not navigator.clipboard: the appliance is served over plain http, where that API is missing.
+function copyText(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) {}
+  ta.remove();
+  return ok;
+}

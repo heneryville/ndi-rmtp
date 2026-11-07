@@ -180,7 +180,7 @@ Press **Next** after choosing the ward:
   **Next** and Start the same stream again. After 10 minutes it ends on YouTube.
 - If Start says YouTube couldn't create the broadcast, press **Start without YouTube
   setup** and create the broadcast in YouTube Studio the old way.
-- Recordings delete themselves 7 days after the meeting. To keep one, press **Keep** under
+- Recordings delete themselves 2 days after the meeting. To keep one, press **Keep** under
   **Past streams** on the same page.
 
 ---

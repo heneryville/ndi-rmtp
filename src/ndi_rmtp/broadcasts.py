@@ -18,7 +18,7 @@ from .youtube_auth import AuthError, DeviceFlows, ReauthRequired, TokenStore
 logger = logging.getLogger(__name__)
 
 REUSE_WINDOW = timedelta(hours=12)
-RETENTION = timedelta(days=7)
+RETENTION = timedelta(days=2)
 SWEEP_FIRST_DELAY_S = 120
 SWEEP_INTERVAL_S = 6 * 3600
 STATUS_CACHE_S = 5.0

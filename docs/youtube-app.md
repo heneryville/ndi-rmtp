@@ -15,7 +15,7 @@ Wards that connect their YouTube channel get these automatically:
 
 - **Start:** creates the week's broadcast, then goes live.
 - **Stop:** ends the broadcast.
-- **After 7 days:** deletes recordings the appliance created, unless one is marked
+- **After 2 days:** deletes recordings the appliance created, unless one is marked
   **Keep**. It never touches other videos.
 
 A ward that doesn't connect can still stream with a pasted stream key.
@@ -52,7 +52,7 @@ To disconnect, use **Disconnect from YouTube** on the stream picker, or
   [YouTube's Terms](https://www.youtube.com/t/terms).
 - It's provided as-is by volunteers, with no guarantee a stream starts or is
   recorded.
-- Recordings are deleted after 7 days unless kept, so download any you need.
+- Recordings are deleted after 2 days unless kept, so download any you need.
 - It isn't affiliated with or endorsed by The Church of Jesus Christ of
   Latter-day Saints.
 

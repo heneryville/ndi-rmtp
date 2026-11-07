@@ -223,10 +223,10 @@ async def test_disconnect_revokes_and_forgets_record(setup):
 
 
 OLD_END = NOW - timedelta(days=8)
-NEW_END = NOW - timedelta(days=2)
+NEW_END = NOW - timedelta(days=1)
 
 
-async def test_sweep_deletes_only_ours_older_than_seven_days(setup):
+async def test_sweep_deletes_only_ours_older_than_retention(setup):
     mgr, client, _ = setup
     client.lists["completed"] = [
         bc("old", status="complete", end=OLD_END),
@@ -287,7 +287,7 @@ async def test_overview_lists_this_wards_past_with_delete_date(setup):
     data = await mgr.overview("W")
     rows = data["past"]
     assert [r["id"] for r in rows] == ["old"] and [r["id"] for r in data["broadcasts"]] == ["next"]
-    assert rows[0]["kept"] is True and rows[0]["delete_on"] == (OLD_END + timedelta(days=7)).date().isoformat()
+    assert rows[0]["kept"] is True and rows[0]["delete_on"] == (OLD_END + timedelta(days=2)).date().isoformat()
 
 
 async def test_set_keep_toggles(setup):

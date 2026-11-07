@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 API_BASE = "https://www.googleapis.com/youtube/v3"
 MARKER = "ndi-rmtp; auto-deletes"
-MARKER_LINE = "Streamed by ndi-rmtp; auto-deletes 7 days after the meeting."
+MARKER_LINE = "Streamed by ndi-rmtp; auto-deletes 2 days after the meeting."
 _BROADCAST_PARTS = "id,snippet,status,contentDetails"
 
 

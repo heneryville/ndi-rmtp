@@ -14,6 +14,8 @@ often need to trace.
 
 ## South (`config.south.toml`)
 
+- **v8** — 2026-11-07 — Snow Springs Ward gets its own key again (`…-7jt7` → `xt63-…-dew5`). Its YouTube sign-in still binds the shared stream until it reconnects. Also first deploy of v7.
+- **v7** — 2026-11-01 — Sacrament images switched to the new wheat cards (`sacrament/<ward>_sacrament.png`); old SVGs removed. No keys changed.
 - **v6** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)
   for the YouTube integration. Client ID ends `…apps.googleusercontent.com`; no keys changed.
 - **v5** — 2026-09-13 — Pointed Snow Springs Ward at the Jordan Willows 7th
@@ -30,6 +32,7 @@ often need to trace.
 
 ## North (`config.north.toml`)
 
+- **v6** — 2026-11-01 — Sacrament images switched to the new wheat cards (`sacrament/<ward>_sacrament.png`); Lehi 25th keeps its own PNG. Old SVGs removed. No keys changed.
 - **v5** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)
   for the YouTube integration. Client ID ends `…apps.googleusercontent.com`; no keys changed.
 - **v4** — 2026-09-07 — No config changes. Bumped to stamp the deploy that adds

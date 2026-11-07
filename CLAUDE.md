@@ -189,7 +189,8 @@ whole feature and every ward streams from its pasted key as before. Setup:
 - A marked, bound broadcast scheduled within 12 h is reused (failed Start,
   crash, restart). Older `active` ones are completed first, never reused.
 - Retention deletes only broadcasts whose description carries
-  `ndi-rmtp; auto-deletes`, 7 days after `actualEndTime`. A keep from **any**
+  `ndi-rmtp; auto-deletes`, 2 days after `actualEndTime` (the General Handbook
+  asks that ordinance streams be deleted within a day). A keep from **any**
   ward protects a video, because wards can share a channel.
 - The Google project must stay **In production (unverified)**. Testing mode
   expires refresh tokens after 7 days, so every ward would re-sign-in weekly.
@@ -430,9 +431,9 @@ absorbs input-dim variation and the encoder/muxer stay stable.
     `.example`), bump `config_version`, note it in `CONFIG_CHANGELOG.md`, and
     deploy. The changelog only records key *suffixes*, so it stays safe to
     commit.
-- `~/Downloads/jordan_willows_sacrament_overlay.svg` is referenced
-  historically in some docs as the source of truth for the sacrament
-  template. The active SVGs in `sacrament/` are project-vendored.
+- `sacrament/*.png` are generated, not hand-edited: change the template in
+  `scripts/render-overlays.py` and re-run it on a Mac (headless Chrome, fonts
+  in `sacrament/fonts/`). `lehi_25th_ward.png` is the ward's own art.
 - The integration test (`tests/test_integration.py`) skips by default and
   has never been run end-to-end. Don't trust that it actually passes
   against a real source until someone has run it with

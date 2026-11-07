@@ -39,22 +39,22 @@ quality = "high"
 [[stream.wards]]
 name = "Test Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
-sacrament_image = "sacrament/test_ward.svg"
+sacrament_image = "sacrament/test_ward_sacrament.png"
 
 [[stream.wards]]
 name = "Jordan Willows 7th Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
-sacrament_image = "sacrament/jordan_willows_7th_ward.svg"
+sacrament_image = "sacrament/jordan_willows_7th_ward_sacrament.png"
 
 [[stream.wards]]
 name = "Jordan Willows 1st Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
-sacrament_image = "sacrament/jordan_willows_1st_ward.svg"
+sacrament_image = "sacrament/jordan_willows_1st_ward_sacrament.png"
 
 [[stream.wards]]
 name = "Snow Springs Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
-sacrament_image = "sacrament/snow_springs_ward.svg"
+sacrament_image = "sacrament/snow_springs_ward_sacrament.png"
 
 [advanced]
 auto_restart = true

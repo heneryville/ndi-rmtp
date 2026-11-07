@@ -139,7 +139,7 @@ Notable sections:
 | `docs/superpowers/plans/2026-06-07-ndi-rmtp-relay-implementation.md` | Implementation plan (mostly executed) |
 | `docs/superpowers/2026-06-07-spike-results.md` | Phase 0 spike notes about the real `ndi-streamer` CLI |
 | `scripts/ndi-streamer-no-audio.patch` | Our local patch to ndi-streamer (filename is historical — now contains all C modifications: no-audio flag, signal-driven sacrament toggle, CBR/zerolatency encoder tuning) |
-| `sacrament/` | Ward-specific overlay SVGs |
+| `sacrament/` | Ward sacrament and hold cards (PNG); regenerate with `scripts/render-overlays.py` |
 | `TODO.md` | Outstanding work |
 
 ## License

@@ -102,6 +102,9 @@ def build_args(
     quality: str,
     muted: bool = False,
     sacrament_image: Optional[Path] = None,
+    intro_image: Optional[Path] = None,
+    intro_audio_dir: Optional[Path] = None,
+    start_mode: str = "live",
 ) -> list[str]:
     """Build the ndi-streamer argv. Validated against the real binary in Phase 0.
 
@@ -112,9 +115,9 @@ def build_args(
     When `muted=True`, passes --no_audio. (Runtime mute is via SIGUSR2 — see
     Streamer.set_muted.)
 
-    When `sacrament_image` is a path, passes --sacrament_image PATH so the
-    binary loads the image at startup. Sacrament mode is then toggled via
-    SIGUSR1 to the running subprocess; the RTMP session never restarts.
+    `sacrament_image` / `intro_image` / `intro_audio_dir` are loaded at
+    startup; `start_mode` picks the first output and later switches go over
+    stdin (see Streamer.set_mode), so the RTMP session never restarts.
     """
     if quality not in QUALITY_PRESETS:
         logger.warning(
@@ -144,10 +147,17 @@ def build_args(
         args.append("--no_audio")
     if sacrament_image is not None:
         args.extend(["--sacrament_image", str(sacrament_image)])
+    if intro_image is not None:
+        args.extend(["--intro_image", str(intro_image)])
+    if intro_audio_dir is not None:
+        args.extend(["--intro_audio_dir", str(intro_audio_dir)])
+    args.extend(["--start_mode", start_mode])
     return args
 
 
 SACRAMENT_PNG_CACHE = Path("/tmp/ndi-rmtp-sacrament.png")
+INTRO_PNG_CACHE = Path("/tmp/ndi-rmtp-intro.png")
+MODES = ("live", "sacrament", "intro")
 
 
 async def rasterize_svg(svg_path: Path, png_path: Path, width: int = 1920, height: int = 1080) -> None:
@@ -181,6 +191,8 @@ class StreamerStatus:
         self.log_tail = log_tail
         self.muted = False
         self.sacrament_mode = False
+        self.intro_mode = False
+        self.intro_available = False
 
     def to_dict(self) -> dict:
         return {
@@ -189,6 +201,8 @@ class StreamerStatus:
             "last_error": self.last_error,
             "muted": self.muted,
             "sacrament_mode": self.sacrament_mode,
+            "intro_mode": self.intro_mode,
+            "intro_available": self.intro_available,
             "log_tail": self.log_tail,
         }
 
@@ -211,15 +225,19 @@ class Streamer:
         self._starting_watchdog_task: Optional[asyncio.Task] = None
         # Mute is in-memory only — defaults unmuted on every process start.
         self._muted = False
-        # Sacrament mode: in-memory; defaults off on process start.
-        self._sacrament_mode = False
-        # Path to the PNG that was pre-rasterized for the current subprocess.
-        # None if the active ward at start() time had no sacrament_image.
+        # Output mode (live / sacrament / intro); survives auto-restart, reset by stop().
+        self._mode = "live"
+        # Cards pre-rasterized for the current run; None when the active ward has none.
         self._last_sacrament_png: Optional[Path] = None
+        self._last_intro_png: Optional[Path] = None
         # Test seams (None in production):
         self._spawn_argv: Optional[list[str]] = None
         self._spawn_env: Optional[dict[str, str]] = None
-        self._next_spawn: Optional[Callable[[], tuple[list[str], dict[str, str]]]] = None
+        self._next_spawn: Optional[Callable[[str], tuple[list[str], dict[str, str]]]] = None
+
+    @property
+    def mode(self) -> str:
+        return self._mode
 
     def status(self) -> StreamerStatus:
         uptime = 0
@@ -232,7 +250,9 @@ class Streamer:
             log_tail=list(self._log_buffer),
         )
         s.muted = self._muted
-        s.sacrament_mode = self._sacrament_mode
+        s.sacrament_mode = self._mode == "sacrament"
+        s.intro_mode = self._mode == "intro"
+        s.intro_available = self._last_intro_png is not None
         return s
 
     async def set_muted(self, muted: bool) -> None:
@@ -261,40 +281,72 @@ class Streamer:
             return
         self._muted = muted
 
-    async def set_sacrament_mode(self, enabled: bool) -> None:
-        """Toggle sacrament mode in the running ndi-streamer subprocess.
+    async def set_mode(self, mode: str) -> None:
+        """Switch the running encoder's output by writing `mode <name>` to its stdin.
 
-        Sends SIGUSR1, which the patched ndi-streamer interprets as a toggle.
-        The subprocess (and its RTMP session) stays alive across the toggle,
-        so YouTube sees a seamless cut instead of a reconnect gap.
-
-        Idempotent: if `enabled` already matches our recorded state, no signal
-        is sent (so accidental double-clicks don't desync from the subprocess).
+        The subprocess and its RTMP session stay alive, so YouTube sees a cut,
+        not a reconnect. Idempotent; with no live subprocess the mode is only recorded.
         """
-        if enabled == self._sacrament_mode:
+        if mode not in MODES:
+            raise ValueError(f"unknown mode {mode!r}")
+        if mode == self._mode:
             return
-        if self._proc is None or self._proc.returncode is not None:
-            # Not streaming — just remember the desired state for the next start.
-            self._sacrament_mode = enabled
+        if mode == "sacrament" and self._mode == "intro":
+            raise RuntimeError("Begin the meeting first.")
+        if mode == "intro" and self._mode == "sacrament":
+            raise RuntimeError("Exit sacrament first.")
+        proc = self._proc
+        if proc is None or proc.returncode is not None or proc.stdin is None:
+            self._mode = mode
             return
-        # The PNG must already be on disk (we pre-rasterized at start()). If
-        # the ward had no sacrament_image, the subprocess was started without
-        # --sacrament_image and the signal will toggle a flag that does
-        # nothing visible. We refuse that case for clarity.
-        if enabled and self._last_sacrament_png is None:
+        # The encoder was spawned without this card, so the switch would show nothing new.
+        if mode == "sacrament" and self._last_sacrament_png is None:
             raise RuntimeError(
                 "This ward doesn't have a sacrament screen set up. "
                 "Please contact your Stake Technology Specialist."
             )
+        if mode == "intro" and self._last_intro_png is None:
+            raise RuntimeError(
+                "This ward doesn't have an intro screen set up. "
+                "Please contact your Stake Technology Specialist."
+            )
         try:
-            self._proc.send_signal(signal.SIGUSR1)
-        except ProcessLookupError:
-            # Subprocess just exited — fall back to deferred state.
-            self._sacrament_mode = enabled
-            return
-        self._sacrament_mode = enabled
+            # No drain(): lines are tiny and awaiting here could stall on a wedged encoder.
+            proc.stdin.write(f"mode {mode}\n".encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self._mode = mode
 
-    async def start(self, source: str, stream_key: str, quality: str) -> None:
+    async def set_sacrament_mode(self, enabled: bool) -> None:
+        if enabled:
+            await self.set_mode("sacrament")
+        elif self._mode == "sacrament":
+            await self.set_mode("live")
+
+    async def set_intro_mode(self, enabled: bool) -> None:
+        if enabled:
+            await self.set_mode("intro")
+        elif self._mode == "intro":
+            await self.set_mode("live")
+
+    async def _rasterize_ward_card(self, image: str, cache: Path, label: str) -> Optional[Path]:
+        if not image:
+            return None
+        src = Path(image).expanduser()
+        if not src.is_absolute():
+            src = Path.cwd() / src
+        if not src.exists():
+            return None
+        try:
+            await rasterize_svg(src, cache)
+        except Exception as e:
+            logger.warning("%s rasterize failed: %s", label, e)
+            return None
+        return cache
+
+    async def start(self, source: str, stream_key: str, quality: str, mode: str = "live") -> None:
+        if mode not in MODES:
+            raise ValueError(f"unknown mode {mode!r}")
         async with self._lock:
             if self._sm.state not in (State.IDLE, State.ERROR):
                 raise RuntimeError(f"cannot start from state {self._sm.state.value}")
@@ -304,38 +356,36 @@ class Streamer:
             self._sm.transition(State.STARTING, "user start")
             self._last_start_params = (source, stream_key, quality)
 
+            cfg = self._get_config()
+            ward = cfg.stream.active()
+            self._last_sacrament_png = await self._rasterize_ward_card(
+                ward.sacrament_image if ward else "", SACRAMENT_PNG_CACHE, "sacrament")
+            self._last_intro_png = await self._rasterize_ward_card(
+                ward.intro_image if ward else "", INTRO_PNG_CACHE, "intro")
+            # C falls back to live when a card is missing; match it so the UI tells the truth.
+            if (mode == "intro" and self._last_intro_png is None) or (
+                    mode == "sacrament" and self._last_sacrament_png is None):
+                mode = "live"
+
             if self._next_spawn is not None:
-                argv, env_overrides = self._next_spawn()
+                argv, env_overrides = self._next_spawn(mode)
             elif self._spawn_argv is not None:
                 argv = self._spawn_argv
                 env_overrides = self._spawn_env or {}
             else:
-                cfg = self._get_config()
-                # Pre-rasterize the active ward's sacrament SVG so the binary
-                # can load it lazily on the first SIGUSR1. None if this ward
-                # has no sacrament image.
-                self._last_sacrament_png = None
-                ward = cfg.stream.active()
-                if ward is not None and ward.sacrament_image:
-                    svg_path = Path(ward.sacrament_image).expanduser()
-                    if not svg_path.is_absolute():
-                        svg_path = Path.cwd() / svg_path
-                    if svg_path.exists():
-                        try:
-                            await rasterize_svg(svg_path, SACRAMENT_PNG_CACHE)
-                            self._last_sacrament_png = SACRAMENT_PNG_CACHE
-                        except Exception as e:
-                            logger.warning("sacrament rasterize failed: %s", e)
+                hymns = cfg.stream.intro_audio_dir
                 argv = build_args(
                     self._binary, source, cfg.stream.rtmp_url,
                     stream_key, quality,
                     muted=False,  # signal-driven; SIGUSR2 toggles at runtime
                     sacrament_image=self._last_sacrament_png,
+                    intro_image=self._last_intro_png,
+                    intro_audio_dir=Path(hymns) if self._last_intro_png and hymns else None,
+                    start_mode=mode,
                 )
                 env_overrides = {}
-            # New subprocess starts with sacrament_active = audio_muted = 0
-            # in C. Reset our flags so the UI matches.
-            self._sacrament_mode = False
+            self._mode = mode
+            # New subprocess starts with audio_muted = 0 in C.
             self._muted = False
             env = os.environ.copy()
             env.update(env_overrides)
@@ -343,6 +393,7 @@ class Streamer:
             logger.info("spawning ndi-streamer: %s", argv)
             self._proc = await asyncio.create_subprocess_exec(
                 *argv,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
@@ -356,13 +407,8 @@ class Streamer:
             if self._sm.state not in (State.STARTING, State.STREAMING, State.ERROR):
                 return
             self._stopping_requested = True
-            # Forget the sacrament-mode flag on stop so the next start
-            # doesn't surprise the operator with the SACRAMENT MODE overlay
-            # left over from the previous run. The C side will also
-            # initialise audio_muted=0/sacrament_active=0 on its next
-            # spawn, so resetting Python state here keeps the UI honest
-            # between stop and the next start.
-            self._sacrament_mode = False
+            # A stopped stream has no output; the next start() chooses its own mode.
+            self._mode = "live"
             if self._sm.state in (State.STARTING, State.STREAMING):
                 self._sm.transition(State.STOPPING, "user stop")
             proc = self._proc
@@ -548,10 +594,11 @@ class Streamer:
                 if self._last_start_params is None:
                     return
                 source, key, quality = self._last_start_params
+                mode = self._mode
                 # Transition out of ERROR so start() will accept it
                 self._sm.transition(State.IDLE, "auto-restart attempt")
             try:
-                await self.start(source, key, quality)
+                await self.start(source, key, quality, mode=mode)
             except RuntimeError:
                 continue
             # Watch what happens: success (STREAMING) or another crash (ERROR)

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from ndi_rmtp.config import AdvancedConfig, AuthConfig, Config, StreamConfig
+from ndi_rmtp import streamer as streamer_mod
+from ndi_rmtp.config import AdvancedConfig, AuthConfig, Config, StreamConfig, Ward
 from ndi_rmtp.state import State
 from ndi_rmtp.streamer import Streamer, build_args, QUALITY_PRESETS
 
@@ -217,7 +218,7 @@ async def test_auto_restart_retries_transient_crash():
 
     call_count = {"n": 0}
 
-    def next_spawn():
+    def next_spawn(start_mode):
         call_count["n"] += 1
         return (crash_argv, crash_env) if call_count["n"] == 1 else (run_argv, run_env)
 
@@ -437,3 +438,181 @@ async def test_auto_restart_disabled_in_config_skips_retry():
     assert streamer.status().state == "ERROR"
     await asyncio.sleep(0.4)
     assert streamer.status().state == "ERROR"
+
+
+# ---- output mode (live / sacrament / intro) ---------------------------------
+
+STREAMING_LINE = {"type": "stderr", "line": "Output #0, flv, to 'rtmp://example/live/key':"}
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+
+@pytest.fixture
+def png_caches(tmp_path, monkeypatch):
+    """Keep rasterized cards out of /tmp; return a real ward image to point at."""
+    monkeypatch.setattr(streamer_mod, "SACRAMENT_PNG_CACHE", tmp_path / "sac-cache.png")
+    monkeypatch.setattr(streamer_mod, "INTRO_PNG_CACHE", tmp_path / "intro-cache.png")
+    img = tmp_path / "card.png"
+    img.write_bytes(PNG_BYTES)
+    return img
+
+
+def _ward_config(img, *, intro=True, sacrament=True, auto_restart=False,
+                 backoff=None, intro_audio_dir="/opt/ndi-rmtp/hymns") -> Config:
+    ward = Ward(
+        name="W", key="k",
+        sacrament_image=str(img) if sacrament else "",
+        intro_image=str(img) if intro else "",
+    )
+    return Config(
+        auth=AuthConfig(username="admin", password="x"),
+        stream=StreamConfig(rtmp_url="rtmp://example/live", wards=[ward],
+                            active_ward="W", intro_audio_dir=intro_audio_dir),
+        advanced=AdvancedConfig(auto_restart=auto_restart,
+                                restart_backoff_s=backoff if backoff is not None else [0.1]),
+    )
+
+
+async def _wait_state(streamer, state, tries=100):
+    for _ in range(tries):
+        if streamer.status().state == state:
+            return
+        await asyncio.sleep(0.05)
+    assert streamer.status().state == state
+
+
+async def _wait_log(streamer, needle, tries=60):
+    for _ in range(tries):
+        if any(needle in line for line in streamer.status().log_tail):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{needle!r} not in log tail: {streamer.status().log_tail}")
+
+
+def test_build_args_intro_flags(tmp_path):
+    binary = tmp_path / "ndi-streamer"
+    img = tmp_path / "intro.png"
+    hymns = tmp_path / "hymns"
+    args = build_args(binary, "S", "rtmp://x/live", "key", "high",
+                      intro_image=img, intro_audio_dir=hymns, start_mode="intro")
+    assert args[args.index("--start_mode") + 1] == "intro"
+    assert args[args.index("--intro_image") + 1] == str(img)
+    assert args[args.index("--intro_audio_dir") + 1] == str(hymns)
+
+    default = build_args(binary, "S", "rtmp://x/live", "key", "high")
+    assert default[default.index("--start_mode") + 1] == "live"
+    assert "--intro_image" not in default
+    assert "--intro_audio_dir" not in default
+
+
+async def test_set_mode_writes_stdin_line(png_caches):
+    cfg = _ward_config(png_caches)
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args([STREAMING_LINE])
+
+    await streamer.start("SRC", "key", "medium", mode="intro")
+    await _wait_state(streamer, "STREAMING")
+    assert streamer.mode == "intro"
+
+    await streamer.set_intro_mode(False)
+    await _wait_log(streamer, "[fake-stdin] mode live")
+    await streamer.set_intro_mode(True)
+    await _wait_log(streamer, "[fake-stdin] mode intro")
+    await streamer.set_intro_mode(True)
+    await asyncio.sleep(0.2)
+
+    stdin_lines = [l for l in streamer.status().log_tail if l.startswith("[fake-stdin]")]
+    assert stdin_lines == ["[fake-stdin] mode live", "[fake-stdin] mode intro"]
+    assert streamer.status().intro_mode is True
+    assert streamer.status().to_dict()["intro_mode"] is True
+    await streamer.stop()
+    assert streamer.mode == "live"
+
+
+async def test_intro_and_sacrament_exclusive(png_caches):
+    cfg = _ward_config(png_caches)
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args([STREAMING_LINE])
+
+    await streamer.start("SRC", "key", "medium", mode="intro")
+    await _wait_state(streamer, "STREAMING")
+    with pytest.raises(RuntimeError, match="Begin the meeting first."):
+        await streamer.set_sacrament_mode(True)
+    assert streamer.mode == "intro"
+
+    await streamer.set_intro_mode(False)
+    await streamer.set_sacrament_mode(True)
+    with pytest.raises(RuntimeError, match="Exit sacrament first."):
+        await streamer.set_intro_mode(True)
+    assert streamer.mode == "sacrament"
+    await streamer.stop()
+
+
+async def test_auto_restart_restores_mode(png_caches):
+    cfg = _ward_config(png_caches, auto_restart=True, backoff=[0])
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    crash_soon = _fake_args([STREAMING_LINE, {"type": "sleep", "seconds": 0.4},
+                             {"type": "exit", "code": 1}])
+    run_forever = _fake_args([STREAMING_LINE])
+    modes: list[str] = []
+
+    def next_spawn(start_mode):
+        modes.append(start_mode)
+        return crash_soon if len(modes) < 3 else run_forever
+
+    streamer._next_spawn = next_spawn
+
+    await streamer.start("SRC", "key", "medium")
+    await _wait_state(streamer, "STREAMING")
+    await streamer.set_sacrament_mode(True)
+    for _ in range(100):
+        if len(modes) >= 2 and streamer.status().state == "STREAMING":
+            break
+        await asyncio.sleep(0.05)
+    assert modes[:2] == ["live", "sacrament"]
+    assert streamer.mode == "sacrament"
+
+    await streamer.set_sacrament_mode(False)
+    for _ in range(100):
+        if len(modes) >= 3 and streamer.status().state == "STREAMING":
+            break
+        await asyncio.sleep(0.05)
+    assert modes == ["live", "sacrament", "live"]
+    await streamer.stop()
+
+
+async def test_intro_without_image_starts_live(png_caches):
+    cfg = _ward_config(png_caches, intro=False)
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args([STREAMING_LINE])
+
+    await streamer.start("SRC", "key", "medium", mode="intro")
+    assert streamer.mode == "live"
+    assert streamer.status().intro_available is False
+    assert streamer.status().to_dict()["intro_available"] is False
+    await streamer.stop()
+
+
+async def test_start_with_missing_hymn_dir_still_spawns(png_caches):
+    cfg = _ward_config(png_caches, intro_audio_dir="/nonexistent")
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args([STREAMING_LINE])
+
+    await streamer.start("SRC", "key", "medium", mode="intro")
+    await _wait_state(streamer, "STREAMING")
+    assert streamer.mode == "intro"
+    assert streamer.status().intro_available is True
+    await streamer.stop()
+
+
+async def test_set_mode_after_exit_is_recorded(png_caches):
+    cfg = _ward_config(png_caches)
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args([STREAMING_LINE])
+
+    await streamer.start("SRC", "key", "medium", mode="intro")
+    await _wait_state(streamer, "STREAMING")
+    streamer._proc.kill()
+    await streamer._proc.wait()
+    await streamer.set_intro_mode(False)
+    assert streamer.mode == "live"
+    await streamer.stop()

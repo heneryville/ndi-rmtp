@@ -7,16 +7,25 @@ Reads commands from FAKE_NDI_SCRIPT env var (JSON list). Each element is one of:
   {"type": "exit", "code": 0}              - exit with code
 If the script ends without an "exit" entry, the process loops sleeping until
 killed (so tests can SIGTERM it).
+
+Every stdin line is echoed to stderr as `[fake-stdin] <line>`.
 """
 from __future__ import annotations
 
 import json
 import os
 import sys
+import threading
 import time
 
 
+def _echo_stdin() -> None:
+    for line in sys.stdin:
+        print(f"[fake-stdin] {line.rstrip(chr(10))}", file=sys.stderr, flush=True)
+
+
 def main() -> int:
+    threading.Thread(target=_echo_stdin, daemon=True).start()
     script_json = os.environ.get("FAKE_NDI_SCRIPT", "[]")
     script = json.loads(script_json)
     for step in script:

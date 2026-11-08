@@ -345,16 +345,14 @@ def build_app(
 
             progress["phase"] = "encoder"
             connect_target = matched.address or matched.name
+            # Only a broadcast already live skips the intro card.
+            mode = "live" if prepared and prepared.went_live else "intro"
             try:
-                await streamer.start(
-                    source=connect_target,
-                    stream_key=stream_key,
-                    quality=quality,
-                    # Only a broadcast already live skips the intro card.
-                    mode="live" if prepared and prepared.went_live else "intro",
-                )
+                await streamer.start(source=connect_target, stream_key=stream_key, quality=quality, mode=mode)
             except RuntimeError as e:
                 raise HTTPException(status_code=409, detail=_progress_fail(str(e)))
+            if prepared and mode == "intro":
+                youtube_services.manager.note_on_intro(prepared.broadcast_id)
             progress["done"]["encoder"] = "Encoder running"
             progress["phase"] = "video"
         finally:
@@ -389,6 +387,8 @@ def build_app(
             await streamer.set_intro_mode(enabled)
         except (FileNotFoundError, RuntimeError) as e:
             raise HTTPException(status_code=400, detail=str(e))
+        if not enabled and youtube_services:
+            youtube_services.manager.note_began()
         return {"ok": True, "intro_mode": enabled}
 
     @app.post("/api/sacrament", dependencies=[Depends(require_auth)])
@@ -398,6 +398,8 @@ def build_app(
             await streamer.set_sacrament_mode(enabled)
         except (FileNotFoundError, RuntimeError) as e:
             raise HTTPException(status_code=400, detail=str(e))
+        if enabled and youtube_services:
+            youtube_services.manager.note_began()
         return {"ok": True, "sacrament_mode": enabled}
 
     # ---- PTZ ---------------------------------------------------------------

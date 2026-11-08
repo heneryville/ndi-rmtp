@@ -91,6 +91,8 @@ class BroadcastManager:
         self._manual: set[str] = set()
         self._status_cache: dict[str, tuple[float, dict]] = {}
         self.last_sweep: dict = {"at": None, "error": None}
+        # broadcast id -> left the intro card; auto-start sets actualStartTime while the intro is still up.
+        self._began: dict[str, bool] = {}
 
     def _ward(self, ward: str):
         return Credentials.load(self._path).for_ward(ward)
@@ -149,6 +151,19 @@ class BroadcastManager:
     def is_manual(self, ward: str) -> bool:
         return ward in self._manual
 
+    def note_on_intro(self, broadcast_id: str) -> None:
+        """This process started `broadcast_id` on the intro card."""
+        self._began[broadcast_id] = False
+
+    def note_began(self) -> None:
+        """The running stream left the intro for the meeting."""
+        bid = self._active.get(self.started_ward or "")
+        if bid:
+            self._began[bid] = True
+
+    def _went_live(self, b: Broadcast) -> bool:
+        return self._began.get(b.id, b.actual_start is not None)
+
     async def _recorded(self, ward: str) -> Broadcast | None:
         # The list endpoint can lag a just-created broadcast; trust our own record first.
         bid = self._active.get(ward)
@@ -205,7 +220,7 @@ class BroadcastManager:
         self.started_ward = ward
         self._status_cache.pop(ward, None)
         logger.info("using picked broadcast %s for %r", b.id, ward)
-        return Prepared(b.id, stream_key, b.watch_url, reused=True, went_live=b.actual_start is not None)
+        return Prepared(b.id, stream_key, b.watch_url, reused=True, went_live=self._went_live(b))
 
     async def _prepare(self, ward: str, title: str = "") -> Prepared:
         w = self._ward(ward)
@@ -246,7 +261,7 @@ class BroadcastManager:
         self.started_ward = ward
         self._status_cache.pop(ward, None)
         return Prepared(reuse.id, stream_key, reuse.watch_url, reused=not created,
-                        went_live=not created and reuse.actual_start is not None)
+                        went_live=not created and self._went_live(reuse))
 
     async def finish(self, ward: str) -> str | None:
         if self.started_ward == ward:

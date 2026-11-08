@@ -396,10 +396,45 @@ async def test_prepare_reports_went_live(setup):
 
 
 async def test_prepare_new_or_unstarted_broadcast_has_not_gone_live(setup):
-    mgr, client, _ = setup
+    mgr, client, path = setup
     assert (await mgr.prepare("W")).went_live is False
-    client.lists["upcoming"] = [bc("up1", start=NOW - timedelta(minutes=5))]
-    assert (await mgr.prepare("W", title="")).went_live is False
+    # A fresh manager has no _active record, so this exercises the list-and-reuse path.
+    fresh = BroadcastManager(FakeClient(), FakeTokens(), path, now=lambda: NOW)
+    fresh._client.lists["upcoming"] = [bc("up1", start=NOW - timedelta(minutes=5))]
+    p = await fresh.prepare("W")
+    assert (p.broadcast_id, p.reused, p.went_live) == ("up1", True, False)
+
+
+async def test_test_start_stop_start_reopens_on_intro(setup):
+    mgr, client, _ = setup
+    p = await mgr.prepare("W")
+    mgr.note_on_intro(p.broadcast_id)
+    # Auto-start stamps actualStartTime while the intro card is still up.
+    b = client.lists["upcoming"].pop()
+    b.life_cycle_status, b.actual_start = "live", NOW
+    client.lists["active"] = [b]
+    again = await mgr.prepare("W")
+    assert again.broadcast_id == p.broadcast_id and again.went_live is False
+
+
+async def test_begin_meeting_then_stop_start_resumes_live(setup):
+    mgr, client, _ = setup
+    p = await mgr.prepare("W")
+    mgr.note_on_intro(p.broadcast_id)
+    mgr.note_began()
+    b = client.lists["upcoming"].pop()
+    b.life_cycle_status, b.actual_start = "live", NOW
+    client.lists["active"] = [b]
+    assert (await mgr.prepare("W")).went_live is True
+
+
+async def test_no_record_falls_back_to_actual_start(setup):
+    _, client, path = setup
+    fresh = BroadcastManager(client, FakeTokens(), path, now=lambda: NOW)
+    client.lists["active"] = [bc("live1", status="live", start=NOW - timedelta(minutes=5), actual_start=NOW)]
+    assert (await fresh.prepare("W")).went_live is True
+    client.broadcasts["live1"] = client.lists["active"][0]
+    assert (await fresh.prepare("W", broadcast_id="live1")).went_live is True
 
 
 async def test_prepared_says_whether_it_reused(setup):

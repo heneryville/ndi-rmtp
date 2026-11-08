@@ -703,6 +703,36 @@ def test_start_skip_youtube_starts_on_intro(tmp_path, config, streamer, discover
     assert streamer.start.call_args.kwargs["mode"] == "intro"
 
 
+def test_start_on_intro_records_the_broadcast(tmp_path, config, streamer, discovery, yt):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    yt.manager.note_on_intro.assert_called_once_with("b1")
+
+
+def test_start_live_or_skip_youtube_records_nothing(tmp_path, config, streamer, discovery, yt):
+    yt.manager.prepare.return_value = Prepared("b1", "api-key", "u", reused=True, went_live=True)
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high", "skip_youtube": "true"}, headers=AUTH)
+    yt.manager.note_on_intro.assert_not_called()
+
+
+def test_begin_meeting_and_sacrament_record_began_only_on_success(tmp_path, config, streamer, discovery, yt):
+    streamer.set_intro_mode = AsyncMock()
+    streamer.set_sacrament_mode = AsyncMock()
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/intro", data={"enabled": "true"}, headers=AUTH)
+    c.post("/api/sacrament", data={"enabled": "false"}, headers=AUTH)
+    yt.manager.note_began.assert_not_called()
+    streamer.set_intro_mode.side_effect = RuntimeError("no")
+    assert c.post("/api/intro", data={"enabled": "false"}, headers=AUTH).status_code == 400
+    yt.manager.note_began.assert_not_called()
+    streamer.set_intro_mode.side_effect = None
+    c.post("/api/intro", data={"enabled": "false"}, headers=AUTH)
+    c.post("/api/sacrament", data={"enabled": "true"}, headers=AUTH)
+    assert yt.manager.note_began.call_count == 2
+
+
 def test_api_intro_toggles(client, streamer):
     streamer.set_intro_mode = AsyncMock()
     r = client.post("/api/intro", data={"enabled": "false"}, headers=AUTH)

@@ -46,6 +46,7 @@ class Ward:
     name: str
     key: str
     sacrament_image: str = ""  # SVG/PNG/JPG path; empty disables sacrament mode for this ward
+    intro_image: str = ""  # "meeting will begin shortly" card; empty starts straight on live
     # Public YouTube channel ID (`UC…`, 24 chars) — NOT a secret, unlike `key`,
     # so it belongs in the committed example templates. Optional: without it
     # the ward streams exactly as before, it just loses the one-tap link to its
@@ -61,6 +62,7 @@ class StreamConfig:
     active_ward: str = ""
     rtmp_url: str = DEFAULT_RTMP_URL
     quality: str = "high"
+    intro_audio_dir: str = "/opt/ndi-rmtp/hymns"
 
     def find_ward(self, name: str) -> Ward | None:
         return next((w for w in self.wards if w.name == name), None)

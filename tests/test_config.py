@@ -315,3 +315,21 @@ def test_concurrent_credential_updates_do_not_lose_fields(tmp_path):
     creds = Credentials.load(path)
     assert creds.for_ward("W").yt_refresh_token == "rt"
     assert all(creds.for_ward(f"X{i}").key == f"k{i}" for i in range(6))
+
+
+def test_ward_intro_image_round_trips(tmp_path):
+    path = tmp_path / "config.toml"
+    cfg, _ = Config.bootstrap(path)
+    cfg.stream.wards = [Ward(name="A", key="k", intro_image="sacrament/x_intro.png")]
+    cfg.save(path)
+    assert Config.load(path).stream.wards[0].intro_image == "sacrament/x_intro.png"
+
+
+def test_intro_defaults(tmp_path):
+    path = tmp_path / "config.toml"
+    cfg, _ = Config.bootstrap(path)
+    cfg.stream.wards = [Ward(name="A", key="k")]
+    cfg.save(path)
+    loaded = Config.load(path)
+    assert loaded.stream.wards[0].intro_image == ""
+    assert loaded.stream.intro_audio_dir == "/opt/ndi-rmtp/hymns"

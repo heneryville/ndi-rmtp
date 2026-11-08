@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render each ward's sacrament and hold cards to 1920x1080 PNGs in sacrament/.
+"""Render each ward's sacrament and intro cards to 1920x1080 PNGs in sacrament/.
 
 Mac dev tool: rasterises with headless Chrome so the vendored fonts are baked
 into the PNG and the Pi never needs them. Wards come from the example configs.
@@ -24,8 +24,8 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 COPY = {
     "sacrament": ("Sacrament in Progress", 104, ("Stream will resume when finished.", "")),
-    "hold": ("Sacrament Meeting", 112,
-             ("The meeting will begin shortly.", "Thank you for joining us.")),
+    "intro": ("Sacrament Meeting", 112,
+              ("The meeting will begin shortly.", "Thank you for joining us.")),
 }
 
 

@@ -24,6 +24,7 @@ last_source = ""
 active_ward = "Test Ward"
 rtmp_url = "rtmp://a.rtmp.youtube.com/live2"
 quality = "high"
+intro_audio_dir = "/opt/ndi-rmtp/hymns"
 
 # Each ward's `key` is its YouTube stream key (YouTube Studio -> Go Live ->
 # Stream key). sacrament_image points at an SVG/PNG in the sacrament/ dir;
@@ -40,21 +41,25 @@ quality = "high"
 name = "Test Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
 sacrament_image = "sacrament/test_ward_sacrament.png"
+intro_image = "sacrament/test_ward_intro.png"
 
 [[stream.wards]]
 name = "Jordan Willows 7th Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
 sacrament_image = "sacrament/jordan_willows_7th_ward_sacrament.png"
+intro_image = "sacrament/jordan_willows_7th_ward_intro.png"
 
 [[stream.wards]]
 name = "Jordan Willows 1st Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
 sacrament_image = "sacrament/jordan_willows_1st_ward_sacrament.png"
+intro_image = "sacrament/jordan_willows_1st_ward_intro.png"
 
 [[stream.wards]]
 name = "Snow Springs Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
 sacrament_image = "sacrament/snow_springs_ward_sacrament.png"
+intro_image = "sacrament/snow_springs_ward_intro.png"
 
 [advanced]
 auto_restart = true

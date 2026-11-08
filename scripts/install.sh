@@ -128,6 +128,12 @@ rsync -a --delete \
     --exclude '__pycache__' --exclude '.pytest_cache' \
     "$PROJECT_ROOT/" "$INSTALL_ROOT/app/"
 chown -R "$SVC_USER:$SVC_USER" "$INSTALL_ROOT/app"
+
+# Outside app/ so rsync --delete keeps the MP3s; failure only silences the intro.
+say "Fetching intro hymns"
+python3 "$PROJECT_ROOT/scripts/fetch-hymns.py" "$PROJECT_ROOT/scripts/hymns.txt" "$INSTALL_ROOT/hymns" \
+    || say "WARNING: hymn download failed; intro will be silent"
+chmod 755 "$INSTALL_ROOT/hymns" 2>/dev/null || true
 cd "$INSTALL_ROOT/app"
 sudo -u "$SVC_USER" -H env "PATH=/usr/local/bin:$PATH" uv sync
 

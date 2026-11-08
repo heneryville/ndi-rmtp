@@ -85,6 +85,18 @@ def test_index_renders_when_authed(client):
     assert "text/html" in r.headers["content-type"]
 
 
+def test_index_has_intro_controls(client):
+    html = client.get("/", headers=_basic("admin", "hunter2")).text
+    assert 'id="begin-btn"' in html
+    assert 'id="intro-btn"' in html
+    assert "data-intro=" in html
+
+
+def test_intro_button_hidden_without_intro():
+    css = (Path(__file__).parent.parent / "src/ndi_rmtp/static/style.css").read_text()
+    assert '[data-intro-available="true"] #intro-btn' in css
+
+
 def test_index_shows_config_version(tmp_path, streamer, discovery):
     # The deployed config's version stamp must be visible on the home page so an
     # operator can confirm the appliance picked up the latest deploy.

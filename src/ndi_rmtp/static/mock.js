@@ -32,6 +32,7 @@
     started_at: null,
     muted: false,
     sacrament: false,
+    intro: false,
     source: "UHD CAMERA (NDI HX3, 192.168.110.9)",
     ward: seed.ward || "",
     quality: seed.quality || "high",
@@ -100,6 +101,7 @@
       logs.push(`[mock] frames=${frames} fps=30.0 bitrate=6010kbps`);
       if (mock.muted) logs.push("[mock] audio: muted");
       if (mock.sacrament) logs.push("[mock] sacrament image active");
+      if (mock.intro) logs.push("[mock] intro card active");
     }
     if (mock.state === "STOPPING") logs.push("[mock] SIGTERM sent, draining muxer");
     return {
@@ -108,6 +110,8 @@
       last_error: null,
       muted: mock.muted,
       sacrament_mode: mock.sacrament,
+      intro_mode: mock.intro,
+      intro_available: true,
       log_tail: logs,
       cpu_temp_c: 62.4,
     };
@@ -215,14 +219,14 @@
       }
       mock.progress.phase = "encoder"; await wait(400);
       mock.progress.done.encoder = "Encoder running"; mock.progress.phase = "video";
-      mock.state = "STARTING";
+      mock.state = "STARTING"; mock.intro = true; mock.sacrament = false;
       setTimeout(() => { mock.state = "STREAMING"; mock.started_at = Date.now(); }, 1500);
       return { status: 200, json: { ok: true } };
     }
     if (u.startsWith("/api/stop") && method === "POST") {
       mock.state = "STOPPING";
       if (mock.ytConnected) mock.stoppedAt = Date.now();
-      setTimeout(() => { mock.state = "IDLE"; mock.started_at = null; mock.muted = false; mock.sacrament = false; mock.last_preset_recall = null; }, 1000);
+      setTimeout(() => { mock.state = "IDLE"; mock.started_at = null; mock.muted = false; mock.sacrament = false; mock.intro = false; mock.last_preset_recall = null; }, 1000);
       return { status: 200, json: { ok: true } };
     }
     if (u.startsWith("/api/mute") && method === "POST") {
@@ -231,8 +235,13 @@
     }
     if (u.startsWith("/api/sacrament") && method === "POST") {
       mock.sacrament = (formBody && formBody.get("enabled")) === "true";
-      if (mock.sacrament) mock.muted = true;
+      if (mock.sacrament) { mock.muted = true; mock.intro = false; }
       return { status: 200, json: { ok: true, sacrament_mode: mock.sacrament } };
+    }
+    if (u.startsWith("/api/intro") && method === "POST") {
+      mock.intro = (formBody && formBody.get("enabled")) === "true";
+      if (mock.intro) mock.sacrament = false;
+      return { status: 200, json: { ok: true, intro_mode: mock.intro } };
     }
     if (u.match(/^\/api\/ptz\/preset\/(\d+)/) && method === "POST") {
       const slot = Number(u.match(/^\/api\/ptz\/preset\/(\d+)/)[1]);

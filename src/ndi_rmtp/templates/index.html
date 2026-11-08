@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/htmx.min.js"></script>
 </head>
-<body data-state="IDLE" data-muted="false" data-sacrament="false" data-step="ward"
+<body data-state="IDLE" data-muted="false" data-sacrament="false" data-intro="false" data-intro-available="false" data-step="ward"
       data-flow="{{ 'yt' if youtube_enabled else 'plain' }}">
   <header>
     <h1>NDI → YouTube Relay</h1>
@@ -293,6 +293,10 @@
             hx-post="/api/mute" hx-vals='{"muted": true}' hx-swap="none">🔇 Mute</button>
     <button type="button" id="unmute-btn"
             hx-post="/api/mute" hx-vals='{"muted": false}' hx-swap="none">🔊 Unmute</button>
+    <button type="button" id="begin-btn" class="action-primary"
+            hx-post="/api/intro" hx-vals='{"enabled": false}' hx-swap="none">▶ Begin Meeting</button>
+    <button type="button" id="intro-btn"
+            hx-post="/api/intro" hx-vals='{"enabled": true}' hx-swap="none">Intro</button>
     <button type="button" id="sacrament-btn" class="action-primary"
             hx-post="/api/sacrament" hx-vals='{"enabled": true}' hx-swap="none">Sacrament</button>
     <button type="button" id="exit-sacrament-btn" class="action-primary"
@@ -356,13 +360,17 @@
     document.body.addEventListener("htmx:afterRequest", (evt) => {
       if (!evt.detail?.successful) return;
       const path = evt.detail.pathInfo?.requestPath;
-      if (path !== "/api/mute" && path !== "/api/sacrament") return;
+      if (path !== "/api/mute" && path !== "/api/sacrament" && path !== "/api/intro") return;
       try {
         const data = JSON.parse(evt.detail.xhr.responseText);
         if (path === "/api/mute" && typeof data.muted === "boolean") {
           document.body.dataset.muted = data.muted ? "true" : "false";
         } else if (path === "/api/sacrament" && typeof data.sacrament_mode === "boolean") {
           document.body.dataset.sacrament = data.sacrament_mode ? "true" : "false";
+          if (data.sacrament_mode) document.body.dataset.intro = "false";
+        } else if (path === "/api/intro" && typeof data.intro_mode === "boolean") {
+          document.body.dataset.intro = data.intro_mode ? "true" : "false";
+          if (data.intro_mode) document.body.dataset.sacrament = "false";
         }
       } catch (_) { /* ignore */ }
     });
@@ -440,6 +448,8 @@
         document.body.dataset.state = data.state;
         document.body.dataset.muted = data.muted ? "true" : "false";
         document.body.dataset.sacrament = data.sacrament_mode ? "true" : "false";
+        document.body.dataset.intro = data.intro_mode ? "true" : "false";
+        document.body.dataset.introAvailable = data.intro_available ? "true" : "false";
 
         // Mirror the live uptime into the streaming-page chip.
         const chipUptime = document.querySelector(".chip-uptime");

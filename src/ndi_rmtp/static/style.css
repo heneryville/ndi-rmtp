@@ -271,6 +271,19 @@ fieldset legend { padding: 0 0.4rem; color: var(--muted); font-size: 0.85rem; }
 }
 body[data-sacrament="true"] .sacrament-overlay { display: flex; }
 
+.intro-overlay {
+  display: none;
+  position: absolute; inset: 0;
+  align-items: center; justify-content: center; text-align: center;
+  padding: 0 1rem;
+  background: rgba(202, 138, 4, 0.82);
+  color: #fff; font-weight: 700; letter-spacing: 0.08em;
+  font-size: clamp(1rem, 3.5vw, 1.8rem);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+body[data-intro="true"] .intro-overlay { display: flex; }
+
 /* Preset grid: 2 columns on phones, more as space allows. The buttons are
    large tap targets (≥56px tall) since these are the main operator action
    during a meeting. */
@@ -386,6 +399,8 @@ body[data-sacrament="true"] .sacrament-overlay { display: flex; }
  *   - STREAMING (no sacrament, not muted)  → Mute · Sacrament · Stop
  *   - STREAMING (no sacrament, muted)      → Unmute · Sacrament · Stop
  *   - STREAMING (sacrament)                → Exit Sacrament · Stop
+ *   - STREAMING (intro)                    → Begin Meeting · Mute/Unmute · Stop
+ *   Intro is offered from live only when data-intro-available="true".
  *
  * STARTING / STOPPING show Stop only (disabled while STOPPING).
  * ----------------------------------------------------------------------- */
@@ -428,6 +443,11 @@ body[data-sacrament="true"] .sacrament-overlay { display: flex; }
 #sacrament-btn, #exit-sacrament-btn { background: var(--purple); }
 #sacrament-btn:hover, #exit-sacrament-btn:hover { background: var(--purple-2); }
 
+#begin-btn { background: var(--primary); }
+#begin-btn:hover { background: var(--primary-2); }
+#intro-btn { background: var(--warning); }
+#intro-btn:hover { background: var(--warning-2); }
+
 #mute-btn { background: var(--slate-3); }
 #unmute-btn { background: var(--warning); }
 #unmute-btn:hover { background: var(--warning-2); }
@@ -458,7 +478,9 @@ body[data-state="STOPPING"] #stop-btn { opacity: 0.6; pointer-events: none; }
 
 body[data-state="STREAMING"][data-sacrament="false"][data-muted="false"] #mute-btn,
 body[data-state="STREAMING"][data-sacrament="false"][data-muted="true"]  #unmute-btn,
-body[data-state="STREAMING"][data-sacrament="false"] #sacrament-btn,
+body[data-state="STREAMING"][data-sacrament="false"][data-intro="false"] #sacrament-btn,
+body[data-state="STREAMING"][data-sacrament="false"][data-intro="false"][data-intro-available="true"] #intro-btn,
+body[data-state="STREAMING"][data-intro="true"] #begin-btn,
 body[data-state="STREAMING"][data-sacrament="true"]  #exit-sacrament-btn { display: inline-flex; }
 
 /* Setup form is fully hidden during streaming anyway, but keep the

@@ -319,6 +319,7 @@ def build_app(
 
             # The broadcast must exist before the encoder connects or YouTube parks it in "Preparing stream".
             stream_key, watch_url = active.key, None
+            prepared = None
             if yt_ward is not None and skip_youtube:
                 # Studio's own broadcast listens on the pasted key, so prefer it over the API stream.
                 stream_key = active.key or yt_ward.yt_stream_key
@@ -349,6 +350,8 @@ def build_app(
                     source=connect_target,
                     stream_key=stream_key,
                     quality=quality,
+                    # Only a broadcast already live skips the intro card.
+                    mode="live" if prepared and prepared.went_live else "intro",
                 )
             except RuntimeError as e:
                 raise HTTPException(status_code=409, detail=_progress_fail(str(e)))
@@ -378,6 +381,15 @@ def build_app(
         so the new audio mode takes effect — YouTube may briefly reconnect."""
         await streamer.set_muted(muted)
         return {"ok": True, "muted": muted}
+
+    @app.post("/api/intro", dependencies=[Depends(require_auth)])
+    async def api_intro(enabled: bool = Form(...)):
+        """Toggle the intro card (hymns + ward card) without touching the RTMP session."""
+        try:
+            await streamer.set_intro_mode(enabled)
+        except (FileNotFoundError, RuntimeError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"ok": True, "intro_mode": enabled}
 
     @app.post("/api/sacrament", dependencies=[Depends(require_auth)])
     async def api_sacrament(enabled: bool = Form(...)):

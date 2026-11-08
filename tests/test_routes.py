@@ -672,6 +672,35 @@ def test_second_start_while_first_in_flight_is_refused_without_clobbering_progre
     streamer.start.assert_not_called()
 
 
+def test_start_new_broadcast_starts_on_intro(tmp_path, config, streamer, discovery, yt):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    assert streamer.start.call_args.kwargs["mode"] == "intro"
+
+
+def test_start_resume_of_live_broadcast_starts_live(tmp_path, config, streamer, discovery, yt):
+    yt.manager.prepare.return_value = Prepared("b1", "api-key", "u", reused=True, went_live=True)
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=AUTH)
+    assert streamer.start.call_args.kwargs["mode"] == "live"
+
+
+def test_start_skip_youtube_starts_on_intro(tmp_path, config, streamer, discovery, yt):
+    c = _yt_client(tmp_path, config, streamer, discovery, yt)
+    c.post("/api/start", data={"source": "SRC1", "quality": "high", "skip_youtube": "true"}, headers=AUTH)
+    assert streamer.start.call_args.kwargs["mode"] == "intro"
+
+
+def test_api_intro_toggles(client, streamer):
+    streamer.set_intro_mode = AsyncMock()
+    r = client.post("/api/intro", data={"enabled": "false"}, headers=AUTH)
+    assert r.status_code == 200 and r.json()["intro_mode"] is False
+    streamer.set_intro_mode.assert_awaited_once_with(False)
+    streamer.set_intro_mode.side_effect = RuntimeError("Exit sacrament first.")
+    r = client.post("/api/intro", data={"enabled": "true"}, headers=AUTH)
+    assert r.status_code == 400 and "Exit sacrament first." in r.text
+
+
 def test_start_passes_picked_broadcast_and_title(tmp_path, config, streamer, discovery, yt):
     c = _yt_client(tmp_path, config, streamer, discovery, yt)
     c.post("/api/start", data={"source": "SRC1", "quality": "high", "broadcast_id": "b9"}, headers=AUTH)

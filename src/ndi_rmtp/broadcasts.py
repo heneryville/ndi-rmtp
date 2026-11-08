@@ -48,6 +48,7 @@ class Prepared:
     stream_key: str
     watch_url: str
     reused: bool = False
+    went_live: bool = False
 
 
 def _utcnow() -> datetime:
@@ -204,7 +205,7 @@ class BroadcastManager:
         self.started_ward = ward
         self._status_cache.pop(ward, None)
         logger.info("using picked broadcast %s for %r", b.id, ward)
-        return Prepared(b.id, stream_key, b.watch_url, reused=True)
+        return Prepared(b.id, stream_key, b.watch_url, reused=True, went_live=b.actual_start is not None)
 
     async def _prepare(self, ward: str, title: str = "") -> Prepared:
         w = self._ward(ward)
@@ -244,7 +245,8 @@ class BroadcastManager:
         self._manual.discard(ward)
         self.started_ward = ward
         self._status_cache.pop(ward, None)
-        return Prepared(reuse.id, stream_key, reuse.watch_url, reused=not created)
+        return Prepared(reuse.id, stream_key, reuse.watch_url, reused=not created,
+                        went_live=not created and reuse.actual_start is not None)
 
     async def finish(self, ward: str) -> str | None:
         if self.started_ward == ward:

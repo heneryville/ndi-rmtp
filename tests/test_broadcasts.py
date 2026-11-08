@@ -11,10 +11,10 @@ from ndi_rmtp.youtube_auth import ReauthRequired
 NOW = datetime(2026, 10, 11, 16, 0, tzinfo=timezone.utc)
 
 
-def bc(id, status="ready", stream="s1", ours=True, start=NOW, end=None, privacy="public"):
+def bc(id, status="ready", stream="s1", ours=True, start=NOW, end=None, privacy="public", actual_start=None):
     return Broadcast(id=id, title=f"title {id}", description=f"W sacrament meeting.\n\n{MARKER_LINE}" if ours else "obs",
                      privacy=privacy, life_cycle_status=status, bound_stream_id=stream,
-                     scheduled_start=start, actual_end=end)
+                     scheduled_start=start, actual_end=end, actual_start=actual_start)
 
 
 class FakeClient:
@@ -387,6 +387,19 @@ async def test_prepare_never_reuses_another_wards_broadcast_on_a_shared_stream(s
     client.lists["active"] = [other]
     assert (await mgr.prepare("W")).broadcast_id == "new1"
     assert client.completed == []  # recent, so not ours to end either
+
+
+async def test_prepare_reports_went_live(setup):
+    mgr, client, _ = setup
+    client.lists["active"] = [bc("live1", status="live", start=NOW - timedelta(minutes=30), actual_start=NOW - timedelta(minutes=20))]
+    assert (await mgr.prepare("W")).went_live is True
+
+
+async def test_prepare_new_or_unstarted_broadcast_has_not_gone_live(setup):
+    mgr, client, _ = setup
+    assert (await mgr.prepare("W")).went_live is False
+    client.lists["upcoming"] = [bc("up1", start=NOW - timedelta(minutes=5))]
+    assert (await mgr.prepare("W", title="")).went_live is False
 
 
 async def test_prepared_says_whether_it_reused(setup):

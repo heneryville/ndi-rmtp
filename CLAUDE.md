@@ -33,8 +33,8 @@ uv run pytest -m integration                     # requires Docker + NDI_TEST_SO
 cmake --build build/ndi_streamer/build --parallel
 
 # When you change ndi-streamer C source, regenerate the patch so dev-setup
-# can re-apply it on fresh clones.
-git -C build/ndi_streamer diff > scripts/ndi-streamer-no-audio.patch
+# can re-apply it on fresh clones. add -N makes plain `diff` include the files the patch creates.
+git -C build/ndi_streamer add -N src/hymns.c src/hymns.h && git -C build/ndi_streamer diff > scripts/ndi-streamer-no-audio.patch
 ```
 
 There's no separate lint command; we lean on `pytest`. Tests run against

@@ -110,8 +110,14 @@ if [[ -f "$PATCH" ]]; then
   elif git -C "$BUILD_DIR" apply --reverse --check "$PATCH" 2>/dev/null; then
     : # already applied, nothing to do
   else
-    say "WARNING: patch does not apply cleanly. Investigating upstream changes manually."
-    exit 1
+    # An older patch is still applied; its new files (src/hymns.*) survive reset --hard, hence clean.
+    say "Patch changed; resetting the ndi-streamer clone and re-applying"
+    git -C "$BUILD_DIR" reset --hard HEAD
+    git -C "$BUILD_DIR" clean -fd src
+    if ! git -C "$BUILD_DIR" apply "$PATCH"; then
+      say "WARNING: patch does not apply cleanly even after a reset. Investigate upstream changes manually."
+      exit 1
+    fi
   fi
 fi
 # ndi-streamer's cmake/FindNDI.cmake expects the SDK at $NDI_SDK_DIR with

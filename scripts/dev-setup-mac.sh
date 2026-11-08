@@ -63,8 +63,17 @@ if [[ -f "$PATCH" ]]; then
   elif git -C "$BUILD_DIR" apply --reverse --check "$PATCH" 2>/dev/null; then
     : # already applied, nothing to do
   else
-    warn "Patch $PATCH does not apply cleanly to current ndi-streamer source"
-    exit 1
+    # An older patch is applied; save any unregenerated local edits before resetting them away.
+    BACKUP="$PROJECT_ROOT/build/ndi_streamer-local-$(date +%Y%m%d-%H%M%S).patch"
+    git -C "$BUILD_DIR" add -N src
+    git -C "$BUILD_DIR" diff > "$BACKUP"
+    warn "Patch changed; resetting ndi-streamer and re-applying (old tree saved to $BACKUP)"
+    git -C "$BUILD_DIR" reset --hard HEAD
+    git -C "$BUILD_DIR" clean -fd src
+    if ! git -C "$BUILD_DIR" apply "$PATCH"; then
+      warn "Patch $PATCH does not apply cleanly to current ndi-streamer source even after a reset"
+      exit 1
+    fi
   fi
 fi
 

@@ -88,11 +88,13 @@ sshpass -f .pi-password ssh pi@snowspringssouth.local \
 **Gotcha — vendored `ndi-streamer` patch.** The clone at
 `/opt/ndi-rmtp/build/ndi_streamer` is patched in place and left dirty with the
 *old* patch. If `scripts/ndi-streamer-no-audio.patch` changed, `install.sh`
-fails with "patch does not apply cleanly" until you reset the clone first:
+now resets the clone and re-applies on its own. If it still says "patch does not
+apply cleanly", reset by hand and re-run. `clean` matters: the patch creates
+`src/hymns.c`/`src/hymns.h`, which `reset --hard` leaves behind:
 
 ```sh
 sshpass -f .pi-password ssh pi@snowspringssouth.local \
-  'sudo git -C /opt/ndi-rmtp/build/ndi_streamer reset --hard HEAD'
+  'sudo git -C /opt/ndi-rmtp/build/ndi_streamer reset --hard HEAD && sudo git -C /opt/ndi-rmtp/build/ndi_streamer clean -fd src'
 ```
 
 ## 4. Verify the deploy landed

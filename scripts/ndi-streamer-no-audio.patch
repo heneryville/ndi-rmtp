@@ -306,18 +306,376 @@ index 5d5a99c..084eca3 100644
 +                              NDIlib_audio_frame_v3_t *in_frame);
  #endif
 \ No newline at end of file
+diff --git a/src/hymns.c b/src/hymns.c
+new file mode 100644
+index 0000000..252145f
+--- /dev/null
++++ b/src/hymns.c
+@@ -0,0 +1,319 @@
++#include "hymns.h"
++
++#include <dirent.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++#include <time.h>
++#include <unistd.h>
++
++#include <libavcodec/avcodec.h>
++#include <libavformat/avformat.h>
++#include <libavutil/audio_fifo.h>
++#include <libavutil/channel_layout.h>
++#include <libswresample/swresample.h>
++
++#define HYMN_MAX_CHANNELS 64
++
++struct HymnPlayer {
++    char **paths;
++    char *bad;     // per path: failed to open or decode, never picked again
++    int count;
++    int last;      // index of the current or most recent track, -1 before the first
++    int restart;
++    int warned_silent;
++    uint32_t rng;
++
++    AVFormatContext *fmt;  // non-NULL while a track is open
++    AVCodecContext *dec;
++    int stream;
++    SwrContext *swr;
++    AVPacket *pkt;
++    AVFrame *in;
++    AVFrame *out;
++
++    AVAudioFifo *fifo;     // FLTP at out_rate / out_channels
++    int out_rate;
++    int out_channels;
++};
++
++static const char *
++base_name(const char *path)
++{
++    const char *slash = strrchr(path, '/');
++    return slash ? slash + 1 : path;
++}
++
++static uint32_t
++next_random(HymnPlayer *p)
++{
++    uint32_t x = p->rng;
++    x ^= x << 13;
++    x ^= x >> 17;
++    x ^= x << 5;
++    p->rng = x;
++    return x;
++}
++
++// Random playable track, avoiding an immediate repeat when another is available; -1 if none.
++static int
++pick_track(HymnPlayer *p)
++{
++    int candidates = 0;
++    for (int i = 0; i < p->count; ++i) {
++        if (!p->bad[i] && i != p->last) candidates++;
++    }
++    if (candidates == 0) {
++        return (p->last >= 0 && !p->bad[p->last]) ? p->last : -1;
++    }
++    int n = (int)(next_random(p) % (uint32_t)candidates);
++    for (int i = 0; i < p->count; ++i) {
++        if (!p->bad[i] && i != p->last && n-- == 0) return i;
++    }
++    return -1;
++}
++
++static void
++close_track(HymnPlayer *p)
++{
++    swr_free(&p->swr);
++    avcodec_free_context(&p->dec);
++    avformat_close_input(&p->fmt);
++}
++
++static void
++skip_track(HymnPlayer *p, int ret)
++{
++    char err[AV_ERROR_MAX_STRING_SIZE];
++    av_make_error_string(err, sizeof err, ret);
++    fprintf(stderr, "[hymns] skipping %s: %s\n", base_name(p->paths[p->last]), err);
++    p->bad[p->last] = 1;
++    close_track(p);
++}
++
++static int
++open_track(HymnPlayer *p, int idx)
++{
++    const AVCodec *codec = NULL;
++    p->last = idx;
++
++    int ret = avformat_open_input(&p->fmt, p->paths[idx], NULL, NULL);
++    if (ret >= 0) ret = avformat_find_stream_info(p->fmt, NULL);
++    // The MP3s also carry an mjpeg cover-art stream.
++    if (ret >= 0) ret = av_find_best_stream(p->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
++    if (ret >= 0) {
++        p->stream = ret;
++        p->dec = avcodec_alloc_context3(codec);
++        ret = p->dec ? avcodec_parameters_to_context(p->dec, p->fmt->streams[p->stream]->codecpar)
++                     : AVERROR(ENOMEM);
++    }
++    if (ret >= 0) ret = avcodec_open2(p->dec, codec, NULL);
++    if (ret >= 0) {
++        p->swr = swr_alloc();
++        if (!p->swr) ret = AVERROR(ENOMEM);
++    }
++    if (ret < 0) {
++        skip_track(p, ret);
++        return ret;
++    }
++    fprintf(stderr, "[hymns] playing %s\n", base_name(p->paths[idx]));
++    return 0;
++}
++
++// Resamples one decoded frame (NULL drains the resampler) into the FIFO.
++static int
++push_frame(HymnPlayer *p, const AVFrame *frame)
++{
++    if (!frame && !swr_is_initialized(p->swr)) return 0;
++
++    av_channel_layout_default(&p->out->ch_layout, p->out_channels);
++    p->out->format = AV_SAMPLE_FMT_FLTP;
++    p->out->sample_rate = p->out_rate;
++    int ret = swr_convert_frame(p->swr, p->out, frame);
++    if (ret >= 0 && p->out->nb_samples > 0) {
++        ret = av_audio_fifo_write(p->fifo, (void **)p->out->extended_data, p->out->nb_samples);
++    }
++    av_frame_unref(p->out);
++    return ret < 0 ? ret : 0;
++}
++
++// Decodes until the FIFO holds `want` samples: 1 when it does, 0 at end of track, <0 on error.
++static int
++decode_into_fifo(HymnPlayer *p, int want)
++{
++    while (av_audio_fifo_size(p->fifo) < want) {
++        int ret = avcodec_receive_frame(p->dec, p->in);
++        if (ret == 0) {
++            ret = push_frame(p, p->in);
++            av_frame_unref(p->in);
++            if (ret < 0) return ret;
++            continue;
++        }
++        if (ret == AVERROR_EOF) {
++            ret = push_frame(p, NULL);
++            return ret < 0 ? ret : 0;
++        }
++        if (ret != AVERROR(EAGAIN)) return ret;
++
++        ret = av_read_frame(p->fmt, p->pkt);
++        if (ret == AVERROR_EOF) {
++            ret = avcodec_send_packet(p->dec, NULL);
++            if (ret < 0) return ret;
++            continue;
++        }
++        if (ret < 0) return ret;
++        ret = p->pkt->stream_index == p->stream ? avcodec_send_packet(p->dec, p->pkt) : 0;
++        av_packet_unref(p->pkt);
++        if (ret < 0) return ret;
++    }
++    return 1;
++}
++
++static int
++configure_output(HymnPlayer *p, int channels, int sample_rate)
++{
++    if (p->fifo && channels == p->out_channels && sample_rate == p->out_rate) return 0;
++
++    if (p->fifo) av_audio_fifo_free(p->fifo);
++    p->fifo = av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, channels, sample_rate / 10);
++    p->out_channels = channels;
++    p->out_rate = sample_rate;
++    // A configured resampler rejects a changed output format, so start a fresh one.
++    if (p->swr) {
++        swr_free(&p->swr);
++        p->swr = swr_alloc();
++        if (!p->swr) close_track(p);
++    }
++    return p->fifo ? 0 : AVERROR(ENOMEM);
++}
++
++static void
++zero_planes(uint8_t *data, int stride, int channels, int from, int nb_samples)
++{
++    for (int c = 0; c < channels; ++c) {
++        memset(data + (size_t)c * stride + (size_t)from * sizeof(float), 0,
++               (size_t)(nb_samples - from) * sizeof(float));
++    }
++}
++
++HymnPlayer *
++hymn_open(const char *dir)
++{
++    if (!dir || !*dir) return NULL;
++    DIR *d = opendir(dir);
++    if (!d) {
++        fprintf(stderr, "[hymns] cannot open %s; intro will be silent\n", dir);
++        return NULL;
++    }
++
++    HymnPlayer *p = calloc(1, sizeof *p);
++    if (!p) {
++        closedir(d);
++        return NULL;
++    }
++    int cap = 0;
++    struct dirent *e;
++    while ((e = readdir(d)) != NULL) {
++        size_t len = strlen(e->d_name);
++        if (len < 5 || e->d_name[0] == '.' || strcasecmp(e->d_name + len - 4, ".mp3") != 0) continue;
++        if (p->count == cap) {
++            cap = cap ? cap * 2 : 16;
++            char **grown = realloc(p->paths, (size_t)cap * sizeof *grown);
++            if (!grown) break;
++            p->paths = grown;
++        }
++        size_t n = strlen(dir) + len + 2;
++        p->paths[p->count] = malloc(n);
++        if (!p->paths[p->count]) break;
++        snprintf(p->paths[p->count], n, "%s/%s", dir, e->d_name);
++        p->count++;
++    }
++    closedir(d);
++
++    p->bad = calloc((size_t)(p->count ? p->count : 1), 1);
++    p->pkt = av_packet_alloc();
++    p->in = av_frame_alloc();
++    p->out = av_frame_alloc();
++    if (p->count == 0 || !p->bad || !p->pkt || !p->in || !p->out) {
++        if (p->count == 0) fprintf(stderr, "[hymns] no .mp3 files in %s; intro will be silent\n", dir);
++        hymn_close(&p);
++        return NULL;
++    }
++    p->last = -1;
++    p->rng = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16) ^ 0x9e3779b9u;
++    if (!p->rng) p->rng = 1;
++    fprintf(stderr, "[hymns] %d tracks in %s\n", p->count, dir);
++    return p;
++}
++
++void
++hymn_restart(HymnPlayer *p)
++{
++    if (p) p->restart = 1;
++}
++
++void
++hymn_fill(HymnPlayer *p, uint8_t *data, int channel_stride_bytes, int channels,
++          int nb_samples, int sample_rate)
++{
++    if (!data || channels <= 0 || nb_samples <= 0) return;
++    int stride = channel_stride_bytes > 0 ? channel_stride_bytes : nb_samples * (int)sizeof(float);
++    int filled = 0;
++
++    if (!p || channels > HYMN_MAX_CHANNELS || sample_rate <= 0 ||
++        configure_output(p, channels, sample_rate) < 0) {
++        zero_planes(data, stride, channels, 0, nb_samples);
++        return;
++    }
++
++    if (p->restart) {
++        close_track(p);
++        av_audio_fifo_reset(p->fifo);
++        p->restart = 0;
++    }
++
++    while (av_audio_fifo_size(p->fifo) < nb_samples) {
++        if (!p->fmt) {
++            int idx = pick_track(p);
++            if (idx < 0) break;
++            if (open_track(p, idx) < 0) continue;
++        }
++        int ret = decode_into_fifo(p, nb_samples);
++        if (ret > 0) break;
++        if (ret < 0) skip_track(p, ret);
++        else close_track(p);
++    }
++
++    int have = av_audio_fifo_size(p->fifo);
++    if (have > 0) {
++        void *planes[HYMN_MAX_CHANNELS];
++        for (int c = 0; c < channels; ++c) planes[c] = data + (size_t)c * stride;
++        filled = av_audio_fifo_read(p->fifo, planes, have < nb_samples ? have : nb_samples);
++        if (filled < 0) filled = 0;
++    }
++    if (filled < nb_samples) {
++        if (!p->fmt && !p->warned_silent) {
++            fprintf(stderr, "[hymns] no track decodes; intro is silent\n");
++            p->warned_silent = 1;
++        }
++        zero_planes(data, stride, channels, filled, nb_samples);
++    }
++}
++
++void
++hymn_close(HymnPlayer **pp)
++{
++    if (!pp || !*pp) return;
++    HymnPlayer *p = *pp;
++    close_track(p);
++    if (p->fifo) av_audio_fifo_free(p->fifo);
++    av_packet_free(&p->pkt);
++    av_frame_free(&p->in);
++    av_frame_free(&p->out);
++    for (int i = 0; i < p->count; ++i) free(p->paths[i]);
++    free(p->paths);
++    free(p->bad);
++    free(p);
++    *pp = NULL;
++}
+diff --git a/src/hymns.h b/src/hymns.h
+new file mode 100644
+index 0000000..e0628d9
+--- /dev/null
++++ b/src/hymns.h
+@@ -0,0 +1,25 @@
++#ifndef HYMNS_H
++#define HYMNS_H
++
++#include <stdint.h>
++
++// Plays random MP3s from a directory as FLTP samples for intro-mode audio.
++typedef struct HymnPlayer HymnPlayer;
++
++// NULL when dir is missing or holds no *.mp3.
++HymnPlayer *
++hymn_open(const char *dir);
++
++// Next fill starts a new random track.
++void
++hymn_restart(HymnPlayer *p);
++
++// Writes planar floats in the NDI v3 audio frame layout; silence when p is NULL or nothing decodes.
++void
++hymn_fill(HymnPlayer *p, uint8_t *data, int channel_stride_bytes, int channels,
++          int nb_samples, int sample_rate);
++
++void
++hymn_close(HymnPlayer **p);
++
++#endif
 diff --git a/src/ndi_streamer.c b/src/ndi_streamer.c
-index 399a4eb..30a498b 100644
+index 399a4eb..b8e44fd 100644
 --- a/src/ndi_streamer.c
 +++ b/src/ndi_streamer.c
-@@ -5,15 +5,37 @@
+@@ -5,15 +5,40 @@
  // https://opensource.org/licenses/MIT.
  
  #include <stdio.h>
 +#include <stdlib.h>
 +#include <signal.h>
++#include <stdatomic.h>
 +#include <string.h>
 +#include <unistd.h>
++#include <pthread.h>
 +
 +#include <libavcodec/avcodec.h>
 +#include <libavformat/avformat.h>
@@ -330,6 +688,7 @@ index 399a4eb..30a498b 100644
  #include "frame_converter.h"
  #include "util.h"
 +#include "common.h"
++#include "hymns.h"
  
  #define NDI_RECV_TIMEOUT 2000
  
@@ -348,12 +707,15 @@ index 399a4eb..30a498b 100644
  typedef struct AppOptions {
      char ndi_input_addr[255];
      char output[255];
-@@ -22,8 +44,121 @@ typedef struct AppOptions {
+@@ -22,8 +47,197 @@ typedef struct AppOptions {
      char audio_encoder[40];
      int video_bitrate;
      int audio_bitrate;
 +    int no_audio;
-+    char sacrament_image[512];  // path to an image (PNG/JPG); enables --sacrament toggle
++    char sacrament_image[512];  // path to an image (PNG/JPG) shown in sacrament mode
++    char intro_image[512];      // path to an image shown in intro mode
++    char intro_audio_dir[512];  // directory of *.mp3 hymns played in intro mode
++    int start_mode;
 +    // Resolution knob. bandwidth = "lowest" (proxy stream, ~360p) or
 +    // "highest" (camera native). target_w/h = encoder output dims; 0 means
 +    // use whatever the camera sends. sws_scale handles any resize for free.
@@ -362,25 +724,26 @@ index 399a4eb..30a498b 100644
 +    int target_height;
  } AppOptions;
  
-+// Sacrament mode: when active, the video frame is replaced with the loaded
-+// image, and audio samples are zeroed. Toggled by SIGUSR1. The subprocess
-+// (and therefore the RTMP session to YouTube) stays alive across toggles, so
-+// the viewer sees a seamless cut rather than YouTube's "reconnecting" gap.
-+static volatile sig_atomic_t sacrament_active = 0;
-+static AVFrame *sacrament_frame = NULL;  // pre-scaled to encoder dims, YUV420P
++// Set by --start_mode and "mode <name>" on stdin; switching in place keeps YouTube from seeing a reconnect gap.
++#define MODE_LIVE 0
++#define MODE_SACRAMENT 1
++#define MODE_INTRO 2
++static const char *const mode_names[] = { "live", "sacrament", "intro" };
++static atomic_int output_mode = MODE_LIVE;
++
++// An image that replaces live video, loaded on first use at encoder dims.
++typedef struct ModeImage {
++    const char *tag;
++    const char *path;
++    AVFrame *frame;  // YUV420P
++    int failed;
++} ModeImage;
 +
 +// Audio mute: when active, outgoing audio samples are zeroed but the audio
 +// stream itself stays alive (FLV/RTMP timestamps keep advancing). Toggled by
 +// SIGUSR2. Same motivation as sacrament: avoid the YouTube reconnect gap
 +// that ripping and re-establishing the audio stream would cause.
 +static volatile sig_atomic_t audio_muted = 0;
-+
-+static void
-+on_sigusr1(int signum)
-+{
-+    (void)signum;
-+    sacrament_active = !sacrament_active;
-+}
 +
 +static void
 +on_sigusr2(int signum)
@@ -404,7 +767,7 @@ index 399a4eb..30a498b 100644
 +    int vstream = -1;
 +
 +    if (avformat_open_input(&fmt, path, NULL, NULL) < 0) {
-+        fprintf(stderr, "[sacrament] cannot open %s\n", path);
++        fprintf(stderr, "[image] cannot open %s\n", path);
 +        return NULL;
 +    }
 +    if (avformat_find_stream_info(fmt, NULL) < 0) goto cleanup;
@@ -467,10 +830,82 @@ index 399a4eb..30a498b 100644
 +    return output;
 +}
 +
++// The mode's image at w x h, or NULL so the caller falls back to live.
++static AVFrame *
++mode_image(ModeImage *img, int w, int h)
++{
++    if (img->frame && (img->frame->width != w || img->frame->height != h)) {
++        av_frame_free(&img->frame);
++        img->failed = 0;
++    }
++    if (!img->frame && !img->failed && img->path[0]) {
++        img->frame = load_image_as_yuv420p(img->path, w, h);
++        if (!img->frame) {
++            fprintf(stderr, "[%s] failed to load %s; falling back to live\n",
++                    img->tag, img->path);
++            img->failed = 1;
++        }
++    }
++    return img->frame;
++}
++
++static int
++parse_mode(const char *name)
++{
++    for (int i = 0; i < (int)(sizeof mode_names / sizeof *mode_names); ++i) {
++        if (strcmp(name, mode_names[i]) == 0) return i;
++    }
++    return -1;
++}
++
++// Reads "mode <name>" lines; EOF ends the thread and leaves the mode as it is.
++static void *
++control_reader(void *arg)
++{
++    (void)arg;
++    char line[256];
++    while (fgets(line, sizeof line, stdin) != NULL) {
++        size_t len = strcspn(line, "\r\n");
++        line[len] = '\0';
++        while (len > 0 && line[len - 1] == ' ') line[--len] = '\0';
++        if (len == 0) continue;
++
++        int mode = strncmp(line, "mode ", 5) == 0 ? parse_mode(line + 5) : -1;
++        if (mode < 0) {
++            fprintf(stderr, "[control] ignoring unknown command: %s\n", line);
++            continue;
++        }
++        atomic_store(&output_mode, mode);
++        fprintf(stderr, "[mode] %s\n", mode_names[mode]);
++    }
++    return NULL;
++}
++
++static void
++start_control_reader(void)
++{
++    pthread_t thread;
++    if (pthread_create(&thread, NULL, control_reader, NULL) != 0) {
++        fprintf(stderr, "[control] cannot start stdin reader; mode is fixed\n");
++        return;
++    }
++    pthread_detach(thread);
++}
++
++// Zeroes every channel plane of an NDI v3 audio frame.
++static void
++silence_audio(NDIlib_audio_frame_v3_t *f)
++{
++    int stride = f->channel_stride_in_bytes > 0
++            ? f->channel_stride_in_bytes
++            : f->no_samples * (int)sizeof(float);
++    memset(f->p_data, 0, (size_t)stride * (size_t)f->no_channels);
++}
++
  AppOptions
  read_params(int argc, char **argv);
  
-@@ -39,7 +174,7 @@ main(int argc, char **argv)
+@@ -39,7 +253,7 @@ main(int argc, char **argv)
          printf("[ERROR] codec '%s' not found\n", opts.video_encoder);
          return 1;
      }
@@ -479,10 +914,20 @@ index 399a4eb..30a498b 100644
          printf("[ERROR] codec '%s' not found\n", opts.audio_encoder);
          return 1;
      }
-@@ -58,10 +193,14 @@ main(int argc, char **argv)
+@@ -58,10 +272,24 @@ main(int argc, char **argv)
          source.p_url_address = opts.ndi_input_addr;
      }
  
++    // After interactive source selection (which reads stdin itself) but before the first-frame wait.
++    atomic_store(&output_mode, opts.start_mode);
++    fprintf(stderr, "[mode] %s\n", mode_names[opts.start_mode]);
++    start_control_reader();
++
++    ModeImage sacrament = { "sacrament", opts.sacrament_image, NULL, 0 };
++    ModeImage intro = { "intro", opts.intro_image, NULL, 0 };
++    HymnPlayer *hymns = opts.intro_audio_dir[0] ? hymn_open(opts.intro_audio_dir) : NULL;
++    int audio_mode = -1;
++
 +    NDIlib_recv_bandwidth_e bw =
 +            (strcmp(opts.bandwidth, "highest") == 0)
 +                    ? NDIlib_recv_bandwidth_highest
@@ -495,20 +940,20 @@ index 399a4eb..30a498b 100644
      };
  
      NDIlib_recv_instance_t recv = NDIlib_recv_create_v3(&recv_create_desc);
-@@ -71,6 +210,12 @@ main(int argc, char **argv)
+@@ -71,6 +299,12 @@ main(int argc, char **argv)
          return 1;
      }
  
-+    // SIGUSR1 toggles sacrament mode, SIGUSR2 toggles audio mute. Both
-+    // operate on the live encoder/muxer state — the RTMP session is never
-+    // restarted, so YouTube never sees a reconnect gap.
-+    signal(SIGUSR1, on_sigusr1);
++    // SIGUSR2 toggles audio mute on the live encoder/muxer state — the RTMP
++    // session is never restarted, so YouTube never sees a reconnect gap.
 +    signal(SIGUSR2, on_sigusr2);
++    // Mode moved to stdin; a stray SIGUSR1 from an older control plane must not kill the stream.
++    signal(SIGUSR1, SIG_IGN);
 +
      char ffmpeg_output_format[30];
      if (strcmp(opts.output_format, "rtmp") == 0) {
          snprintf(ffmpeg_output_format, sizeof ffmpeg_output_format, "flv");
-@@ -106,8 +251,21 @@ main(int argc, char **argv)
+@@ -106,8 +340,21 @@ main(int argc, char **argv)
              continue;
          }
  
@@ -531,7 +976,7 @@ index 399a4eb..30a498b 100644
  
          int width = 0, height = 0;
          AVRational frame_rate = {};
-@@ -127,10 +285,17 @@ main(int argc, char **argv)
+@@ -127,10 +374,17 @@ main(int argc, char **argv)
  
          ffmpeg_output_close_codecs(fa_ctx);
  
@@ -552,7 +997,7 @@ index 399a4eb..30a498b 100644
  
          if (ffmpeg_output_write_header(fa_ctx, &output_options) < 0) {
              printf("[ERROR] %s", fa_ctx->error_str);
-@@ -139,17 +304,113 @@ main(int argc, char **argv)
+@@ -139,17 +393,104 @@ main(int argc, char **argv)
  
          fc_reset(fc_ctx);
  
@@ -640,29 +1085,20 @@ index 399a4eb..30a498b 100644
 +                }
 +
 +                AVFrame *frame;
-+                if (sacrament_active) {
-+                    // Lazy-load the image now that we know encoder dims.
-+                    if (sacrament_frame == NULL && strlen(opts.sacrament_image) > 0) {
-+                        sacrament_frame = load_image_as_yuv420p(
-+                                opts.sacrament_image, width, height);
-+                        if (sacrament_frame == NULL) {
-+                            fprintf(stderr,
-+                                    "[sacrament] failed to load %s; falling back to live\n",
-+                                    opts.sacrament_image);
-+                        }
-+                    }
-+                    if (sacrament_frame != NULL) {
-+                        // Clone shares the underlying buffer (refcount +1); send_video_frame
-+                        // will av_frame_unref it without freeing the cached original.
-+                        frame = av_frame_clone(sacrament_frame);
-+                        // Same shared-epoch clock as the live path so PTS stays
-+                        // monotonic and A/V-aligned across sacrament toggles.
-+                        frame->pts = fc_next_video_pts(fc_ctx, &v_frame);
-+                    } else {
-+                        // No image loaded — fall through to live.
-+                        frame = fc_ndi_video_frame_to_avframe(
-+                                fc_ctx, fa_ctx->video_codec_ctx, &v_frame);
-+                    }
++                int mode = atomic_load(&output_mode);
++                AVFrame *still = NULL;
++                if (mode != MODE_LIVE) {
++                    still = mode_image(mode == MODE_INTRO ? &intro : &sacrament,
++                                       fa_ctx->video_codec_ctx->width,
++                                       fa_ctx->video_codec_ctx->height);
++                }
++                if (still != NULL) {
++                    // Clone shares the underlying buffer (refcount +1); send_video_frame
++                    // will av_frame_unref it without freeing the cached original.
++                    frame = av_frame_clone(still);
++                    // Same shared-epoch clock as the live path so PTS stays
++                    // monotonic and A/V-aligned across mode changes.
++                    frame->pts = fc_next_video_pts(fc_ctx, &v_frame);
 +                } else {
 +                    frame = fc_ndi_video_frame_to_avframe(
 +                            fc_ctx, fa_ctx->video_codec_ctx, &v_frame);
@@ -670,7 +1106,7 @@ index 399a4eb..30a498b 100644
  
                  NDIlib_recv_free_video_v2(recv, &v_frame);
  
-@@ -158,18 +419,41 @@ main(int argc, char **argv)
+@@ -158,18 +499,53 @@ main(int argc, char **argv)
                      break;
                  }
              }
@@ -689,14 +1125,26 @@ index 399a4eb..30a498b 100644
 +                            a_frame.no_channels, a_frame.no_samples);
 +                    diag_aud_logged++;
 +                }
-+                // During sacrament OR audio mute, send silence (preserves
-+                // stream shape, no muxer hiccup) instead of skipping audio
-+                // frames entirely.
-+                if ((sacrament_active || audio_muted) && a_frame.p_data && a_frame.no_samples > 0) {
-+                    memset(a_frame.p_data, 0,
-+                           (size_t)a_frame.no_samples
-+                                   * (size_t)a_frame.no_channels
-+                                   * sizeof(float));
++                // Replace samples in place (never skip frames) so pacing and
++                // the shared-epoch PTS stay untouched; mute silences hymns too.
++                int mode = atomic_load(&output_mode);
++                if (mode == MODE_INTRO && audio_mode != MODE_INTRO) {
++                    hymn_restart(hymns);
++                }
++                audio_mode = mode;
++                if (a_frame.p_data && a_frame.no_samples > 0) {
++                    if (mode == MODE_INTRO) {
++                        hymn_fill(hymns, (uint8_t *)a_frame.p_data,
++                                  a_frame.channel_stride_in_bytes,
++                                  a_frame.no_channels, a_frame.no_samples,
++                                  a_frame.sample_rate);
++                    }
++                    else if (mode == MODE_SACRAMENT) {
++                        silence_audio(&a_frame);
++                    }
++                    if (audio_muted) {
++                        silence_audio(&a_frame);
++                    }
 +                }
                  AVFrame *frame = fc_ndi_audio_frame_to_avframe(
                          fc_ctx, fa_ctx->audio_codec_ctx, &a_frame);
@@ -714,16 +1162,18 @@ index 399a4eb..30a498b 100644
  
                  while ((frame = fc_ndi_audio_frame_to_avframe(
                                  fc_ctx, fa_ctx->audio_codec_ctx, NULL))
-@@ -189,6 +473,8 @@ main(int argc, char **argv)
+@@ -189,6 +565,10 @@ main(int argc, char **argv)
  
      free_frame_converter_ctx(&fc_ctx);
  
-+    if (sacrament_frame) av_frame_free(&sacrament_frame);
++    av_frame_free(&sacrament.frame);
++    av_frame_free(&intro.frame);
++    hymn_close(&hymns);
 +
      NDIlib_recv_destroy(recv);
  
      NDIlib_destroy();
-@@ -210,6 +496,7 @@ find_ndi_source(NDIlib_source_t *source)
+@@ -210,6 +590,7 @@ find_ndi_source(NDIlib_source_t *source)
          uint32_t no_sources = 0;
          printf("Looking for sources");
  
@@ -731,7 +1181,7 @@ index 399a4eb..30a498b 100644
          for (size_t i = 1; !no_sources; ++i) {
              printf(i % 4 == 0 ? "\033[3D   \033[3D" : ".");
              fflush(stdout);
-@@ -217,6 +504,22 @@ find_ndi_source(NDIlib_source_t *source)
+@@ -217,6 +598,22 @@ find_ndi_source(NDIlib_source_t *source)
              p_sources = NDIlib_find_get_current_sources(p_find, &no_sources);
          }
  
@@ -754,19 +1204,22 @@ index 399a4eb..30a498b 100644
          if (!p_sources) {
              printf("\n\nNo sources available\n");
              break;
-@@ -279,6 +582,11 @@ const ProgramOption options[] = {
+@@ -279,6 +676,14 @@ const ProgramOption options[] = {
      { "h,help", "show help", 1 },
      { "video_bitrate", "video bitrate (optional, by default '30000000')", 0 },
      { "audio_bitrate", "audio bitrate (optional, by default '320000')", 0 },
 +    { "no_audio", "do not encode or output audio (video-only stream)", 1 },
-+    { "sacrament_image", "path to an image (PNG/JPG) used while SIGUSR1 is toggled on", 0 },
++    { "sacrament_image", "path to an image (PNG/JPG) shown in sacrament mode", 0 },
++    { "intro_image", "path to an image (PNG/JPG) shown in intro mode", 0 },
++    { "intro_audio_dir", "directory of *.mp3 hymns played in intro mode", 0 },
++    { "start_mode", "live, sacrament or intro (default 'live'); change with 'mode <name>' on stdin", 0 },
 +    { "bandwidth", "ndi recv bandwidth: 'lowest' (proxy ~360p) or 'highest' (full)", 0 },
 +    { "target_width",  "encoder output width (0 = native)",  0 },
 +    { "target_height", "encoder output height (0 = native)", 0 },
      { NULL, NULL, 0 },
  };
  
-@@ -298,6 +606,7 @@ read_params(int argc, char **argv)
+@@ -298,6 +703,7 @@ read_params(int argc, char **argv)
      sprintf(res.output, "rtsp://127.0.0.1:8554/live.sdp");
      res.video_bitrate = 30000000;
      res.audio_bitrate = 320000;
@@ -774,7 +1227,7 @@ index 399a4eb..30a498b 100644
  
      for (; (c = op_parse(argc, argv, op_ctx, &opt)) != -1;) {
          switch (c) {
-@@ -352,6 +661,33 @@ read_params(int argc, char **argv)
+@@ -352,6 +758,47 @@ read_params(int argc, char **argv)
                      res.audio_bitrate = (int)si;
                  }
              }
@@ -783,6 +1236,20 @@ index 399a4eb..30a498b 100644
 +            }
 +            else if (strcmp(opt->name, "sacrament_image") == 0) {
 +                snprintf(res.sacrament_image, sizeof res.sacrament_image, "%s", optarg);
++            }
++            else if (strcmp(opt->name, "intro_image") == 0) {
++                snprintf(res.intro_image, sizeof res.intro_image, "%s", optarg);
++            }
++            else if (strcmp(opt->name, "intro_audio_dir") == 0) {
++                snprintf(res.intro_audio_dir, sizeof res.intro_audio_dir, "%s", optarg);
++            }
++            else if (strcmp(opt->name, "start_mode") == 0) {
++                res.start_mode = parse_mode(optarg);
++                if (res.start_mode < 0) {
++                    printf("start_mode \"%s\" is not one of live, sacrament, intro\n", optarg);
++                    op_free(&op_ctx);
++                    exit(1);
++                }
 +            }
 +            else if (strcmp(opt->name, "bandwidth") == 0) {
 +                snprintf(res.bandwidth, sizeof res.bandwidth, "%s", optarg);

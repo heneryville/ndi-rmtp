@@ -80,8 +80,9 @@ round-trips it.
 all our C modifications) gets applied to a clean upstream clone by
 `scripts/dev-setup-mac.sh` and `scripts/install.sh`. The patch adds:
 - `--no_audio` flag (omits the audio stream entirely)
-- `--sacrament_image PATH` flag (loads an image at startup)
-- SIGUSR1 handler that toggles "show sacrament image instead of live NDI"
+- `--sacrament_image PATH`, `--intro_image PATH`, `--intro_audio_dir DIR`,
+  `--start_mode` flags, plus stdin `mode live|sacrament|intro` control
+  (new `src/hymns.c/.h` decodes the hymn MP3s)
 - CBR + zerolatency x264 tuning (`nal-hrd=cbr`, `force-cfr=1`, `tune=zerolatency`)
 - 2-second GOP (`gop_size = 60`)
 
@@ -89,27 +90,43 @@ If you edit `build/ndi_streamer/src/*.c`, you **must** regenerate the patch
 file (command above) so the change survives `git -C build/ndi_streamer pull`
 on the next dev-setup run.
 
-### Runtime toggles use signals, not subprocess swaps
+### Runtime mode changes go over stdin, not subprocess swaps
 
 This is critical and easy to get wrong. Earlier iterations spawned a separate
 ffmpeg subprocess to apply sacrament or mute changes; YouTube saw each
 toggle as a new RTMP session and viewers got 30–60s of "no data."
 
-Two signal-driven toggles share the pattern:
-
-- **Sacrament mode** (`SIGUSR1`): `Streamer.set_sacrament_mode()` flips
-  `sacrament_active` in the C binary, which swaps the pixel buffer fed to
-  libx264 (and zeros audio samples). The RTMP session stays alive.
+- **Output mode** (`live` | `sacrament` | `intro`): `Streamer.set_mode()` writes
+  `mode <name>\n` to the encoder's stdin; the C binary swaps the pixel buffer
+  fed to libx264 and prints `[mode] <name>` to stderr. The RTMP session stays
+  alive. `SIGUSR1` is now ignored.
 - **Audio mute** (`SIGUSR2`): `Streamer.set_muted()` flips `audio_muted`,
-  which zeros outgoing audio samples but leaves the FLV audio stream
-  itself running. The RTMP session stays alive.
+  which zeros outgoing audio samples (hymns included) but leaves the FLV
+  audio stream running.
 
-Both Python flags reset to False on every fresh subprocess spawn to stay in
-sync with C's `static volatile sig_atomic_t ... = 0` initialisers.
+Reset rules: mute resets to False on every respawn (C's `sig_atomic_t` is 0).
+Mode does **not** — auto-restart respawns in the mode it was in (via
+`--start_mode`), so a crash mid-sacrament comes back on the sacrament card.
+Stop resets the mode to `live`.
 
 If you find yourself wanting to "just restart the subprocess" to apply a
 config change, think hard — the seamless-transition property is the whole
 point of the current design.
+
+### Intro screen and hymns
+
+`/api/start` opens on `intro` (ward's `intro_image` + hymn audio) unless the
+resumed broadcast already has `actualStartTime` (`Prepared.went_live`);
+skip_youtube / non-OAuth always opens on intro. A ward with no `intro_image`
+starts live. The operator's **Begin Meeting** is `POST /api/intro` → live.
+Intro writes decoded hymn samples into the NDI audio frame in place (random
+order, new track each time intro is entered), so pacing and PTS are untouched.
+
+Hymns live in `/opt/ndi-rmtp/hymns` (`[stream] intro_audio_dir`), fetched by
+`scripts/fetch-hymns.py` from `scripts/hymns.txt` during `install.sh`. They sit
+outside `app/` so `rsync --delete` doesn't wipe them; MP3s are not committed;
+a fetch failure only warns (intro is then silent). **Church accompaniment
+recordings only** — never Tabernacle Choir (commercial, Content-ID matched).
 
 ### Two pages share one camera card
 

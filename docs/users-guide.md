@@ -82,16 +82,33 @@ What you'll see:
 - The setup form is hidden while you're live, so nothing can be
   accidentally changed mid-meeting. To change source, ward, or the
   starting camera position, stop the stream first.
-- **🔇 Mute**, **Sacrament**, and **■ Stop** are pinned to the bottom
-  of the screen.
+- **Begin Meeting**, **🔇 Mute**, and **■ Stop** are pinned to the bottom
+  of the screen while the intro card is up. Once the meeting is live
+  these become **🔇 Mute**, **Intro**, **Sacrament**, and **■ Stop**.
 
-Check your YouTube Studio (on a separate device or tab) and confirm
+The stream starts on the ward's **intro card**, with a hymn playing for
+anyone who tunes in early (see the next section). Check your YouTube Studio (on a separate device or tab) and confirm
 the broadcast is showing up there. It can take 10–20 seconds for
 YouTube to register a new stream.
 
 ---
 
-## 4. Sacrament mode
+## 4. Intro card and Begin Meeting
+
+A new stream opens on the ward's intro card, not the camera, and hymn
+music plays under it. An amber **INTRO** banner on the preview reminds
+you that viewers are not seeing the camera yet. (If you resume a
+broadcast that was already live, it goes straight to the camera.)
+
+When the meeting starts, tap **Begin Meeting**. YouTube switches to the
+live camera and the hymns stop. The stream does not reconnect.
+
+To go back to the intro card (for example, a long delay), tap **Intro**
+again; a different hymn starts. **Mute** silences the hymns too.
+
+---
+
+## 5. Sacrament mode
 
 When the deacons stand to begin the sacrament, click the purple
 **Sacrament** button. The live camera view is replaced on YouTube by
@@ -117,7 +134,7 @@ When the sacrament concludes and the closing speakers begin, click
 
 ---
 
-## 5. Moving the camera
+## 6. Moving the camera
 
 You have two ways to point the camera: presets (recommended) and
 manual control.
@@ -157,7 +174,7 @@ speakers, use the presets.
 
 ---
 
-## 6. Stop the broadcast
+## 7. Stop the broadcast
 
 When the meeting is over, click the red **■ Stop** button.
 
@@ -185,7 +202,7 @@ Press **Next** after choosing the ward:
 
 ---
 
-## 7. What to do if YouTube viewers complain about buffering
+## 8. What to do if YouTube viewers complain about buffering
 
 The most common cause is the building's internet being slow that
 particular day. The quality knob has three settings you can step
@@ -207,14 +224,14 @@ sacrament or a prayer.
 
 ---
 
-## 8. Common problems
+## 9. Common problems
 
 | Problem | Try this |
 |---|---|
 | The page doesn't load at all | Check you're on the building's wifi or ethernet. Refresh once. |
 | "(no sources found)" in the NDI Source dropdown | Camera is probably off — flip the camera switch and wait 30 seconds. |
 | The Start button does nothing / shows a red error banner at the top of the page | Read the message; it usually tells you what to check. If it tells you to contact someone, do that. |
-| YouTube shows buffering / "reconnecting" for viewers | Drop quality from high → medium → low (see section 7). |
+| YouTube shows buffering / "reconnecting" for viewers | Drop quality from high → medium → low (see section 8). |
 | The appliance feels slow / temperature chip is red | Stop the stream, wait a few minutes, then try again. If it goes red again immediately, contact the Stake Tech Specialist. |
 | Anything weird that this guide doesn't cover | Contact your Stake Technology Specialist. |
 
@@ -229,7 +246,8 @@ URL (south): http://snowspringssouth.local/
 URL (north): http://snowspringsnorth.local/
 
 Before meeting:  open URL → check NDI Source + Ward are right
-Start meeting:   click ▶ Start Stream
+Start stream:    click ▶ Start Stream (opens on intro card + hymns)
+Start meeting:   click Begin Meeting (intro button goes back)
 Sacrament:       click Sacrament when deacons stand
                  click ↩ Exit Sacrament after prayer on water
 Camera moves:    click a preset (Pulpit / Stand / Conductor)

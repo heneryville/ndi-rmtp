@@ -308,10 +308,10 @@ index 5d5a99c..084eca3 100644
 \ No newline at end of file
 diff --git a/src/hymns.c b/src/hymns.c
 new file mode 100644
-index 0000000..252145f
+index 0000000..4bf8c4a
 --- /dev/null
 +++ b/src/hymns.c
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,328 @@
 +#include "hymns.h"
 +
 +#include <dirent.h>
@@ -329,6 +329,8 @@ index 0000000..252145f
 +#include <libswresample/swresample.h>
 +
 +#define HYMN_MAX_CHANNELS 64
++// Caps track opens per fill so no directory contents can stall the NDI receive loop.
++#define HYMN_MAX_OPENS_PER_FILL 4
 +
 +struct HymnPlayer {
 +    char **paths;
@@ -337,6 +339,7 @@ index 0000000..252145f
 +    int last;      // index of the current or most recent track, -1 before the first
 +    int restart;
 +    int warned_silent;
++    int64_t track_samples;  // written by the open track, so an empty file can be marked bad
 +    uint32_t rng;
 +
 +    AVFormatContext *fmt;  // non-NULL while a track is open
@@ -431,6 +434,7 @@ index 0000000..252145f
 +        skip_track(p, ret);
 +        return ret;
 +    }
++    p->track_samples = 0;
 +    fprintf(stderr, "[hymns] playing %s\n", base_name(p->paths[idx]));
 +    return 0;
 +}
@@ -447,6 +451,7 @@ index 0000000..252145f
 +    int ret = swr_convert_frame(p->swr, p->out, frame);
 +    if (ret >= 0 && p->out->nb_samples > 0) {
 +        ret = av_audio_fifo_write(p->fifo, (void **)p->out->extended_data, p->out->nb_samples);
++        if (ret > 0) p->track_samples += ret;
 +    }
 +    av_frame_unref(p->out);
 +    return ret < 0 ? ret : 0;
@@ -574,6 +579,8 @@ index 0000000..252145f
 +    if (!data || channels <= 0 || nb_samples <= 0) return;
 +    int stride = channel_stride_bytes > 0 ? channel_stride_bytes : nb_samples * (int)sizeof(float);
 +    int filled = 0;
++    int opens = 0;
++    int exhausted = 0;
 +
 +    if (!p || channels > HYMN_MAX_CHANNELS || sample_rate <= 0 ||
 +        configure_output(p, channels, sample_rate) < 0) {
@@ -590,12 +597,14 @@ index 0000000..252145f
 +    while (av_audio_fifo_size(p->fifo) < nb_samples) {
 +        if (!p->fmt) {
 +            int idx = pick_track(p);
-+            if (idx < 0) break;
++            exhausted = idx < 0;
++            if (exhausted || opens++ >= HYMN_MAX_OPENS_PER_FILL) break;
 +            if (open_track(p, idx) < 0) continue;
 +        }
 +        int ret = decode_into_fifo(p, nb_samples);
 +        if (ret > 0) break;
 +        if (ret < 0) skip_track(p, ret);
++        else if (p->track_samples == 0) skip_track(p, AVERROR_INVALIDDATA);
 +        else close_track(p);
 +    }
 +
@@ -607,7 +616,7 @@ index 0000000..252145f
 +        if (filled < 0) filled = 0;
 +    }
 +    if (filled < nb_samples) {
-+        if (!p->fmt && !p->warned_silent) {
++        if (exhausted && !p->warned_silent) {
 +            fprintf(stderr, "[hymns] no track decodes; intro is silent\n");
 +            p->warned_silent = 1;
 +        }
@@ -663,14 +672,15 @@ index 0000000..e0628d9
 +
 +#endif
 diff --git a/src/ndi_streamer.c b/src/ndi_streamer.c
-index 399a4eb..b8e44fd 100644
+index 399a4eb..347eb82 100644
 --- a/src/ndi_streamer.c
 +++ b/src/ndi_streamer.c
-@@ -5,15 +5,40 @@
+@@ -5,15 +5,41 @@
  // https://opensource.org/licenses/MIT.
  
  #include <stdio.h>
 +#include <stdlib.h>
++#include <errno.h>
 +#include <signal.h>
 +#include <stdatomic.h>
 +#include <string.h>
@@ -707,7 +717,7 @@ index 399a4eb..b8e44fd 100644
  typedef struct AppOptions {
      char ndi_input_addr[255];
      char output[255];
-@@ -22,8 +47,197 @@ typedef struct AppOptions {
+@@ -22,8 +48,235 @@ typedef struct AppOptions {
      char audio_encoder[40];
      int video_bitrate;
      int audio_bitrate;
@@ -858,25 +868,53 @@ index 399a4eb..b8e44fd 100644
 +    return -1;
 +}
 +
++static void
++handle_control_line(char *line)
++{
++    size_t len = strcspn(line, "\r\n");
++    line[len] = '\0';
++    while (len > 0 && line[len - 1] == ' ') line[--len] = '\0';
++    if (len == 0) return;
++
++    int mode = strncmp(line, "mode ", 5) == 0 ? parse_mode(line + 5) : -1;
++    if (mode < 0) {
++        fprintf(stderr, "[control] ignoring unknown command: %s\n", line);
++        return;
++    }
++    atomic_store(&output_mode, mode);
++    fprintf(stderr, "[mode] %s\n", mode_names[mode]);
++}
++
 +// Reads "mode <name>" lines; EOF ends the thread and leaves the mode as it is.
++// Raw read(), not stdio: a thread parked in fgets holds stdin's lock, which exit() may wait on.
 +static void *
 +control_reader(void *arg)
 +{
 +    (void)arg;
-+    char line[256];
-+    while (fgets(line, sizeof line, stdin) != NULL) {
-+        size_t len = strcspn(line, "\r\n");
-+        line[len] = '\0';
-+        while (len > 0 && line[len - 1] == ' ') line[--len] = '\0';
-+        if (len == 0) continue;
++    char buf[256];
++    size_t used = 0;
++    for (;;) {
++        ssize_t n = read(STDIN_FILENO, buf + used, sizeof buf - 1 - used);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) break;
++        used += (size_t)n;
++        buf[used] = '\0';
 +
-+        int mode = strncmp(line, "mode ", 5) == 0 ? parse_mode(line + 5) : -1;
-+        if (mode < 0) {
-+            fprintf(stderr, "[control] ignoring unknown command: %s\n", line);
-+            continue;
++        char *start = buf;
++        char *nl;
++        while ((nl = strchr(start, '\n')) != NULL) {
++            *nl = '\0';
++            handle_control_line(start);
++            start = nl + 1;
 +        }
-+        atomic_store(&output_mode, mode);
-+        fprintf(stderr, "[mode] %s\n", mode_names[mode]);
++        used -= (size_t)(start - buf);
++        memmove(buf, start, used);
++        // An overlong line is handled as-is rather than wedging the buffer.
++        if (used == sizeof buf - 1) {
++            buf[used] = '\0';
++            handle_control_line(buf);
++            used = 0;
++        }
 +    }
 +    return NULL;
 +}
@@ -884,12 +922,22 @@ index 399a4eb..b8e44fd 100644
 +static void
 +start_control_reader(void)
 +{
++    // The reader inherits a mask that keeps shutdown and mute signals on the main thread.
++    sigset_t block, old;
++    sigemptyset(&block);
++    sigaddset(&block, SIGINT);
++    sigaddset(&block, SIGTERM);
++    sigaddset(&block, SIGUSR1);
++    sigaddset(&block, SIGUSR2);
++    pthread_sigmask(SIG_BLOCK, &block, &old);
++
 +    pthread_t thread;
 +    if (pthread_create(&thread, NULL, control_reader, NULL) != 0) {
 +        fprintf(stderr, "[control] cannot start stdin reader; mode is fixed\n");
-+        return;
++    } else {
++        pthread_detach(thread);
 +    }
-+    pthread_detach(thread);
++    pthread_sigmask(SIG_SETMASK, &old, NULL);
 +}
 +
 +// Zeroes every channel plane of an NDI v3 audio frame.
@@ -905,7 +953,7 @@ index 399a4eb..b8e44fd 100644
  AppOptions
  read_params(int argc, char **argv);
  
-@@ -39,7 +253,7 @@ main(int argc, char **argv)
+@@ -39,7 +292,7 @@ main(int argc, char **argv)
          printf("[ERROR] codec '%s' not found\n", opts.video_encoder);
          return 1;
      }
@@ -914,7 +962,7 @@ index 399a4eb..b8e44fd 100644
          printf("[ERROR] codec '%s' not found\n", opts.audio_encoder);
          return 1;
      }
-@@ -58,10 +272,24 @@ main(int argc, char **argv)
+@@ -58,10 +311,24 @@ main(int argc, char **argv)
          source.p_url_address = opts.ndi_input_addr;
      }
  
@@ -940,7 +988,7 @@ index 399a4eb..b8e44fd 100644
      };
  
      NDIlib_recv_instance_t recv = NDIlib_recv_create_v3(&recv_create_desc);
-@@ -71,6 +299,12 @@ main(int argc, char **argv)
+@@ -71,6 +338,12 @@ main(int argc, char **argv)
          return 1;
      }
  
@@ -953,7 +1001,7 @@ index 399a4eb..b8e44fd 100644
      char ffmpeg_output_format[30];
      if (strcmp(opts.output_format, "rtmp") == 0) {
          snprintf(ffmpeg_output_format, sizeof ffmpeg_output_format, "flv");
-@@ -106,8 +340,21 @@ main(int argc, char **argv)
+@@ -106,8 +379,21 @@ main(int argc, char **argv)
              continue;
          }
  
@@ -976,7 +1024,7 @@ index 399a4eb..b8e44fd 100644
  
          int width = 0, height = 0;
          AVRational frame_rate = {};
-@@ -127,10 +374,17 @@ main(int argc, char **argv)
+@@ -127,10 +413,17 @@ main(int argc, char **argv)
  
          ffmpeg_output_close_codecs(fa_ctx);
  
@@ -997,7 +1045,7 @@ index 399a4eb..b8e44fd 100644
  
          if (ffmpeg_output_write_header(fa_ctx, &output_options) < 0) {
              printf("[ERROR] %s", fa_ctx->error_str);
-@@ -139,17 +393,104 @@ main(int argc, char **argv)
+@@ -139,17 +432,104 @@ main(int argc, char **argv)
  
          fc_reset(fc_ctx);
  
@@ -1106,7 +1154,7 @@ index 399a4eb..b8e44fd 100644
  
                  NDIlib_recv_free_video_v2(recv, &v_frame);
  
-@@ -158,18 +499,53 @@ main(int argc, char **argv)
+@@ -158,18 +538,53 @@ main(int argc, char **argv)
                      break;
                  }
              }
@@ -1162,7 +1210,7 @@ index 399a4eb..b8e44fd 100644
  
                  while ((frame = fc_ndi_audio_frame_to_avframe(
                                  fc_ctx, fa_ctx->audio_codec_ctx, NULL))
-@@ -189,6 +565,10 @@ main(int argc, char **argv)
+@@ -189,6 +604,10 @@ main(int argc, char **argv)
  
      free_frame_converter_ctx(&fc_ctx);
  
@@ -1173,7 +1221,7 @@ index 399a4eb..b8e44fd 100644
      NDIlib_recv_destroy(recv);
  
      NDIlib_destroy();
-@@ -210,6 +590,7 @@ find_ndi_source(NDIlib_source_t *source)
+@@ -210,6 +629,7 @@ find_ndi_source(NDIlib_source_t *source)
          uint32_t no_sources = 0;
          printf("Looking for sources");
  
@@ -1181,7 +1229,7 @@ index 399a4eb..b8e44fd 100644
          for (size_t i = 1; !no_sources; ++i) {
              printf(i % 4 == 0 ? "\033[3D   \033[3D" : ".");
              fflush(stdout);
-@@ -217,6 +598,22 @@ find_ndi_source(NDIlib_source_t *source)
+@@ -217,6 +637,22 @@ find_ndi_source(NDIlib_source_t *source)
              p_sources = NDIlib_find_get_current_sources(p_find, &no_sources);
          }
  
@@ -1204,7 +1252,7 @@ index 399a4eb..b8e44fd 100644
          if (!p_sources) {
              printf("\n\nNo sources available\n");
              break;
-@@ -279,6 +676,14 @@ const ProgramOption options[] = {
+@@ -279,6 +715,14 @@ const ProgramOption options[] = {
      { "h,help", "show help", 1 },
      { "video_bitrate", "video bitrate (optional, by default '30000000')", 0 },
      { "audio_bitrate", "audio bitrate (optional, by default '320000')", 0 },
@@ -1219,7 +1267,7 @@ index 399a4eb..b8e44fd 100644
      { NULL, NULL, 0 },
  };
  
-@@ -298,6 +703,7 @@ read_params(int argc, char **argv)
+@@ -298,6 +742,7 @@ read_params(int argc, char **argv)
      sprintf(res.output, "rtsp://127.0.0.1:8554/live.sdp");
      res.video_bitrate = 30000000;
      res.audio_bitrate = 320000;
@@ -1227,7 +1275,7 @@ index 399a4eb..b8e44fd 100644
  
      for (; (c = op_parse(argc, argv, op_ctx, &opt)) != -1;) {
          switch (c) {
-@@ -352,6 +758,47 @@ read_params(int argc, char **argv)
+@@ -352,6 +797,47 @@ read_params(int argc, char **argv)
                      res.audio_bitrate = (int)si;
                  }
              }

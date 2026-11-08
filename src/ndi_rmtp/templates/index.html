@@ -289,12 +289,12 @@
   <nav class="action-bar" aria-label="Stream actions">
     <button type="button" id="next-btn" class="action-primary">Next →</button>
     <button type="submit" form="start-form" id="start-btn" class="action-primary">▶ Start Stream</button>
+    <button type="button" id="begin-btn" class="action-primary"
+            hx-post="/api/intro" hx-vals='{"enabled": false}' hx-swap="none">▶ Begin Meeting</button>
     <button type="button" id="mute-btn"
             hx-post="/api/mute" hx-vals='{"muted": true}' hx-swap="none">🔇 Mute</button>
     <button type="button" id="unmute-btn"
             hx-post="/api/mute" hx-vals='{"muted": false}' hx-swap="none">🔊 Unmute</button>
-    <button type="button" id="begin-btn" class="action-primary"
-            hx-post="/api/intro" hx-vals='{"enabled": false}' hx-swap="none">▶ Begin Meeting</button>
     <button type="button" id="intro-btn"
             hx-post="/api/intro" hx-vals='{"enabled": true}' hx-swap="none">Intro</button>
     <button type="button" id="sacrament-btn" class="action-primary"

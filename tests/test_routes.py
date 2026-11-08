@@ -90,6 +90,8 @@ def test_index_has_intro_controls(client):
     assert 'id="begin-btn"' in html
     assert 'id="intro-btn"' in html
     assert "data-intro=" in html
+    # The intro bar reads Begin Meeting · Mute · Stop.
+    assert html.index('id="begin-btn"') < html.index('id="mute-btn"') < html.index('id="stop-btn"')
 
 
 def test_intro_button_hidden_without_intro():

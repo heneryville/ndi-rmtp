@@ -616,3 +616,43 @@ async def test_set_mode_after_exit_is_recorded(png_caches):
     await streamer.set_intro_mode(False)
     assert streamer.mode == "live"
     await streamer.stop()
+
+
+async def test_production_spawn_passes_intro_flags_including_after_restart(png_caches, monkeypatch):
+    cfg = _ward_config(png_caches, auto_restart=True, backoff=[0])
+    streamer = Streamer(binary_path=Path("/opt/ndi-streamer"), config_getter=lambda: cfg)
+    scripts = [[STREAMING_LINE, {"type": "sleep", "seconds": 0.4}, {"type": "exit", "code": 1}],
+               [STREAMING_LINE]]
+    spawned: list[list[str]] = []
+    real_exec = asyncio.create_subprocess_exec
+
+    async def fake_exec(*argv, env, **kw):
+        # Record the real argv, then run the fake binary in its place.
+        fake_argv, fake_env = _fake_args(scripts[min(len(spawned), 1)])
+        spawned.append(list(argv))
+        return await real_exec(*fake_argv, env={**env, **fake_env}, **kw)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    def flag(argv, name):
+        return argv[argv.index(name) + 1]
+
+    await streamer.start("SRC", "key", "medium", mode="intro")
+    await _wait_state(streamer, "STREAMING")
+    first = spawned[0]
+    assert first[0] == "/opt/ndi-streamer"
+    assert flag(first, "--start_mode") == "intro"
+    assert flag(first, "--intro_image") == str(streamer_mod.INTRO_PNG_CACHE)
+    assert flag(first, "--intro_audio_dir") == "/opt/ndi-rmtp/hymns"
+
+    await streamer.set_intro_mode(False)
+    await streamer.set_sacrament_mode(True)
+    for _ in range(100):
+        if len(spawned) >= 2 and streamer.status().state == "STREAMING":
+            break
+        await asyncio.sleep(0.05)
+    again = spawned[1]
+    assert flag(again, "--start_mode") == "sacrament"
+    assert flag(again, "--intro_image") == str(streamer_mod.INTRO_PNG_CACHE)
+    assert flag(again, "--intro_audio_dir") == "/opt/ndi-rmtp/hymns"
+    await streamer.stop()

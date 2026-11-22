@@ -35,6 +35,8 @@
   --purple-2:  #6d28d9;
   --warning:   #ca8a04;
   --warning-2: #a16207;
+  --teal:      #0d9488;
+  --teal-2:    #0f766e;
   --slate:     #1e293b;
   --slate-2:   #334155;
   --slate-3:   #475569;
@@ -464,8 +466,8 @@ body[data-intro="true"] .ptz-preview-col .intro-caption { display: block; }
 #intro-btn:hover { background: var(--warning-2); }
 
 #mute-btn { background: var(--slate-3); }
-#unmute-btn { background: var(--warning); }
-#unmute-btn:hover { background: var(--warning-2); }
+#unmute-btn { background: var(--teal); }
+#unmute-btn:hover { background: var(--teal-2); }
 
 #stop-btn { background: var(--danger); }
 #stop-btn:hover { background: var(--danger-2); }

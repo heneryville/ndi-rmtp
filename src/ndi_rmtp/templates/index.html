@@ -80,23 +80,6 @@
           {% endif %}
         </label>
 
-        {% if config.ptz.presets %}
-        <label>Starting camera position
-          <select id="default-preset-select"
-                  hx-post="/api/config"
-                  hx-trigger="change"
-                  hx-include="this"
-                  hx-swap="none"
-                  name="default_preset">
-            {% for p in config.ptz.presets %}
-            <option value="{{ p.name }}"
-                    {% if config.ptz.default_preset == p.name %}selected{% endif %}>{{ p.name }}</option>
-            {% endfor %}
-          </select>
-          <small class="hint">Camera snaps here when the stream starts, so viewers see a good framing during YouTube's “Preparing stream” window.</small>
-        </label>
-        {% endif %}
-
         <fieldset>
           <legend>Quality</legend>
           {% for q in qualities %}
@@ -408,17 +391,12 @@
       });
     }
 
-    // ---- Auto-recall default preset on Start success ---------------------
-    // As soon as the stream comes up, tell the camera to snap to the ward's
-    // preferred starting preset. This lands during YouTube's "Preparing
-    // stream" window, so viewers get a good framing on first frame instead
-    // of whatever the camera was pointed at previously.
+    // ---- Auto-recall the building's default preset on Start success -------
     document.body.addEventListener("htmx:afterRequest", async (evt) => {
       if (!evt.detail?.successful) return;
       const path = evt.detail.pathInfo?.requestPath;
       if (path !== "/api/start") return;
-      const sel = document.getElementById("default-preset-select");
-      const name = sel ? sel.value : "";
+      const name = {{ (config.ptz.default_preset or "")|tojson }};
       if (!name) return;
       try {
         const r = await fetch("/api/ptz/info");

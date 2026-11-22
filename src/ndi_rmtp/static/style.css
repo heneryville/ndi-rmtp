@@ -231,9 +231,9 @@ fieldset legend { padding: 0 0.4rem; color: var(--muted); font-size: 0.85rem; }
  * ----------------------------------------------------------------------- */
 #ptz-card h2 small { color: var(--muted); font-size: 0.75rem; font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 0.4rem; }
 
+.ptz-preview-col { margin: 0 0 0.85rem; }
 .ptz-preview-wrap {
   position: relative;
-  margin: 0 0 0.85rem;
   border-radius: 8px; overflow: hidden;
   background: #000;
   /* 16:9 keeps the preview large on mobile without arbitrary px caps. */
@@ -283,6 +283,10 @@ body[data-sacrament="true"] .sacrament-overlay { display: flex; }
   pointer-events: none;
 }
 body[data-intro="true"] .intro-overlay { display: flex; }
+
+.ptz-preview-col .preview-caption { display: none; margin: 0.35rem 0 0; text-align: center; }
+body[data-sacrament="true"] .ptz-preview-col .sacrament-caption,
+body[data-intro="true"] .ptz-preview-col .intro-caption { display: block; }
 
 /* Preset grid: 2 columns on phones, more as space allows. The buttons are
    large tap targets (≥56px tall) since these are the main operator action
@@ -616,7 +620,7 @@ body[data-state="STOPPING"] select[name="active_ward"] {
     align-items: start;
   }
   #ptz-card > h2 { grid-area: title; }
-  #ptz-card > .ptz-preview-wrap { grid-area: preview; margin-bottom: 0; }
+  #ptz-card > .ptz-preview-col { grid-area: preview; margin-bottom: 0; }
   #ptz-card > #presets-grid { grid-area: presets; margin-bottom: 0; }
   #ptz-card > .ptz-manual { grid-area: manual; margin-top: 0.5rem; }
   #ptz-card > #presets-grid { grid-template-columns: repeat(2, 1fr); }

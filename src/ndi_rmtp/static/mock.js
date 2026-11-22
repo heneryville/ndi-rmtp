@@ -256,7 +256,6 @@
       if (formBody) {
         if (formBody.has("active_ward")) mock.ward = formBody.get("active_ward");
         if (formBody.has("quality"))     mock.quality = formBody.get("quality");
-        if (formBody.has("default_preset")) mock.default_preset = formBody.get("default_preset");
         if (formBody.has("last_source"))    mock.source = formBody.get("last_source");
       }
       return { status: 200, json: { ok: true } };

@@ -45,16 +45,13 @@ The main things on the page:
   already set for you.** Each building has its own appliance and is
   pre-configured with the wards that meet in it. Only change it if you
   know you're streaming for a different ward today.
-- **Starting camera position** — the preset the camera snaps to the
-  moment you hit Start, so viewers see a good framing right away
-  instead of whatever the camera was last pointed at.
 - **Quality** — leave on **high** unless you notice viewers complaining
   about buffering. (More on this below.)
 - The big blue **▶ Start Stream** button is pinned to the bottom of the
   screen, always within thumb's reach on a phone.
 
 Nothing else is on this page on purpose — no preview, no camera
-controls — so there's nothing to distract you from checking these four
+controls — so there's nothing to distract you from checking these three
 things before you go live.
 
 ---
@@ -80,8 +77,8 @@ What you'll see:
   means watch it. Red means it's overheating (rare — call the Stake
   Tech Specialist).
 - The setup form is hidden while you're live, so nothing can be
-  accidentally changed mid-meeting. To change source, ward, or the
-  starting camera position, stop the stream first.
+  accidentally changed mid-meeting. To change source or ward, stop
+  the stream first.
 - **Begin Meeting**, **🔇 Mute**, and **■ Stop** are pinned to the bottom
   of the screen while the intro card is up. Once the meeting is live
   these become **🔇 Mute**, **Intro**, **Sacrament**, and **■ Stop**.

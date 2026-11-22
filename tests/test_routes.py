@@ -94,6 +94,18 @@ def test_index_has_intro_controls(client):
     assert html.index('id="begin-btn"') < html.index('id="mute-btn"') < html.index('id="stop-btn"')
 
 
+def test_preview_captions_sit_below_the_overlays(client):
+    html = client.get("/", headers=_basic("admin", "hunter2")).text
+    assert '<div class="intro-overlay" aria-hidden="true">INTRO</div>' in html
+    assert html.index('class="ptz-preview-wrap"') < html.index("intro-caption") < html.index('id="presets-grid"')
+    assert "sacrament-caption" in html
+
+
+def test_starting_camera_position_is_config_only(client):
+    html = client.get("/", headers=_basic("admin", "hunter2")).text
+    assert "default-preset-select" not in html
+
+
 def test_intro_button_hidden_without_intro():
     css = (Path(__file__).parent.parent / "src/ndi_rmtp/static/style.css").read_text()
     assert '[data-intro-available="true"] #intro-btn' in css

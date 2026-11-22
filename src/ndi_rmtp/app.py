@@ -499,7 +499,6 @@ def build_app(
     def api_config(
         active_ward: Optional[str] = Form(None),
         quality: Optional[str] = Form(None),
-        default_preset: Optional[str] = Form(None),
         last_source: Optional[str] = Form(None),
     ):
         cfg = get_config()
@@ -522,12 +521,6 @@ def build_app(
             if quality not in ("low", "medium", "high"):
                 raise HTTPException(status_code=400, detail=f"Bad quality {quality!r}")
             cfg.stream.quality = quality
-        if default_preset is not None:
-            # Empty string clears the default (no auto-recall on start); any
-            # other value must match a configured preset name.
-            if default_preset and not any(p.name == default_preset for p in cfg.ptz.presets):
-                raise HTTPException(status_code=400, detail=f"Unknown preset {default_preset!r}")
-            cfg.ptz.default_preset = default_preset
         cfg.save(config_path)
         return {"ok": True}
 

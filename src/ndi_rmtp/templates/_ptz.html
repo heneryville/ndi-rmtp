@@ -31,11 +31,15 @@
      text when the camera reports no PTZ support. Deliberately not a separate
      element beside it: #ptz-card becomes a named-area grid at >=820px, and an
      extra child would auto-place into a row of its own. #}
-  <div class="ptz-preview-wrap">
-    <img id="ptz-preview" class="ptz-preview" alt="" hidden>
-    <div class="ptz-preview-placeholder" id="ptz-placeholder">Waiting for camera…</div>
-    <div class="sacrament-overlay" aria-hidden="true">SACRAMENT MODE</div>
-    <div class="intro-overlay" aria-hidden="true">INTRO — viewers see “The meeting will begin shortly”</div>
+  <div class="ptz-preview-col">
+    <div class="ptz-preview-wrap">
+      <img id="ptz-preview" class="ptz-preview" alt="" hidden>
+      <div class="ptz-preview-placeholder" id="ptz-placeholder">Waiting for camera…</div>
+      <div class="sacrament-overlay" aria-hidden="true">SACRAMENT MODE</div>
+      <div class="intro-overlay" aria-hidden="true">INTRO</div>
+    </div>
+    <p class="hint preview-caption sacrament-caption">Viewers see “Sacrament in Progress” with no sound.</p>
+    <p class="hint preview-caption intro-caption">Viewers see “The meeting will begin shortly” with a hymn.</p>
   </div>
 
   {# Phone-only (CSS hides it at >=820px): shows presets or the d-pad in the

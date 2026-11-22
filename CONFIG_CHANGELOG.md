@@ -34,7 +34,7 @@ often need to trace.
 
 ## North (`config.north.toml`)
 
-- **v8** — 2026-11-21 — Intro screen + hymns (`intro_image` per ward, `intro_audio_dir`), sacrament hymns (`sacrament_audio_dir`), pulpit-mic warning, MUTED badge. No keys changed.
+- **v8** — 2026-11-21 — Intro screen + hymns (`intro_image` per ward, `intro_audio_dir`), sacrament hymns (`sacrament_audio_dir`), pulpit-mic warning, MUTED badge. Kept the Pi's default preset Stand Far. No keys changed.
 - **v7** — 2026-11-08 — First North deploy of v4–v6 (stream page steps, YouTube sign-in, wheat cards). Kept the Pi's operator picks: quality medium, default preset Pulpit Medium, active ward Pioneer Crossing. No keys changed.
 - **v6** — 2026-11-01 — Sacrament images switched to the new wheat cards (`sacrament/<ward>_sacrament.png`); Lehi 25th keeps its own PNG. Old SVGs removed. No keys changed.
 - **v5** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)

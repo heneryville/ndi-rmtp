@@ -284,6 +284,17 @@ body[data-sacrament="true"] .sacrament-overlay { display: flex; }
 }
 body[data-intro="true"] .intro-overlay { display: flex; }
 
+.muted-badge {
+  display: none;
+  position: absolute; top: 0.6rem; left: 0.6rem;
+  padding: 0.3rem 0.65rem; border-radius: 999px;
+  background: var(--danger); color: #fff;
+  font-weight: 700; font-size: 0.85rem; letter-spacing: 0.08em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+body[data-muted="true"] .muted-badge { display: block; }
+
 .ptz-preview-col .preview-caption { display: none; margin: 0.35rem 0 0; text-align: center; }
 body[data-sacrament="true"] .ptz-preview-col .sacrament-caption,
 body[data-intro="true"] .ptz-preview-col .intro-caption { display: block; }

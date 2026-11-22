@@ -99,6 +99,7 @@ def test_preview_captions_sit_below_the_overlays(client):
     assert '<div class="intro-overlay" aria-hidden="true">INTRO</div>' in html
     assert html.index('class="ptz-preview-wrap"') < html.index("intro-caption") < html.index('id="presets-grid"')
     assert "sacrament-caption" in html
+    assert 'class="muted-badge"' in html
 
 
 def test_starting_camera_position_is_config_only(client):

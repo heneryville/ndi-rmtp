@@ -32,6 +32,7 @@ often need to trace.
 
 ## North (`config.north.toml`)
 
+- **v7** — 2026-11-08 — First North deploy of v4–v6 (stream page steps, YouTube sign-in, wheat cards). Kept the Pi's operator picks: quality medium, default preset Pulpit Medium, active ward Pioneer Crossing. No keys changed.
 - **v6** — 2026-11-01 — Sacrament images switched to the new wheat cards (`sacrament/<ward>_sacrament.png`); Lehi 25th keeps its own PNG. Old SVGs removed. No keys changed.
 - **v5** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)
   for the YouTube integration. Client ID ends `…apps.googleusercontent.com`; no keys changed.

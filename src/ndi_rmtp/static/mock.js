@@ -33,6 +33,7 @@
     muted: false,
     sacrament: false,
     intro: false,
+    micOff: new URLSearchParams(location.search).get("mic") === "off",  // ?mic=off fakes a switched-off pulpit
     source: "UHD CAMERA (NDI HX3, 192.168.110.9)",
     ward: seed.ward || "",
     quality: seed.quality || "high",
@@ -112,6 +113,7 @@
       sacrament_mode: mock.sacrament,
       intro_mode: mock.intro,
       intro_available: true,
+      mic_off: Boolean(mock.micOff),
       log_tail: logs,
       cpu_temp_c: 62.4,
     };

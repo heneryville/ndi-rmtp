@@ -59,6 +59,10 @@ _RTMP_ERROR_MARKERS = (
 STARTING_TIMEOUT_S = 30.0
 STOP_GRACE_S = 5.0
 LOG_BUFFER_LINES = 200
+# Measured at South: pulpit mic off ≈ -94 dBFS, on but quiet ≈ -63, speech -20 to -35.
+MIC_OFF_DB = -80.0
+MIC_OFF_AFTER_S = 10.0
+LEVEL_PREFIX = b"[level] "
 
 # Quality knob: a single operator-facing degradation ladder. Each step
 # couples a resolution with a video+audio bitrate sized to land inside
@@ -193,6 +197,7 @@ class StreamerStatus:
         self.sacrament_mode = False
         self.intro_mode = False
         self.intro_available = False
+        self.mic_off = False
 
     def to_dict(self) -> dict:
         return {
@@ -203,6 +208,7 @@ class StreamerStatus:
             "sacrament_mode": self.sacrament_mode,
             "intro_mode": self.intro_mode,
             "intro_available": self.intro_available,
+            "mic_off": self.mic_off,
             "log_tail": self.log_tail,
         }
 
@@ -230,6 +236,8 @@ class Streamer:
         # Cards pre-rasterized for the current run; None when the active ward has none.
         self._last_sacrament_png: Optional[Path] = None
         self._last_intro_png: Optional[Path] = None
+        # When the incoming audio first dropped below MIC_OFF_DB; None while there is signal.
+        self._quiet_since: Optional[float] = None
         # Test seams (None in production):
         self._spawn_argv: Optional[list[str]] = None
         self._spawn_env: Optional[dict[str, str]] = None
@@ -253,6 +261,10 @@ class Streamer:
         s.sacrament_mode = self._mode == "sacrament"
         s.intro_mode = self._mode == "intro"
         s.intro_available = self._last_intro_png is not None
+        # Sacrament replaces the audio anyway, so a switched-off pulpit there is harmless.
+        s.mic_off = (self._sm.state == State.STREAMING and self._mode != "sacrament"
+                     and self._quiet_since is not None
+                     and time.monotonic() - self._quiet_since >= MIC_OFF_AFTER_S)
         return s
 
     async def set_muted(self, muted: bool) -> None:
@@ -387,6 +399,7 @@ class Streamer:
             self._mode = mode
             # New subprocess starts with audio_muted = 0 in C.
             self._muted = False
+            self._quiet_since = None
             env = os.environ.copy()
             env.update(env_overrides)
 
@@ -458,6 +471,9 @@ class Streamer:
         assert self._proc is not None and self._proc.stderr is not None
         try:
             async for raw in self._proc.stderr:
+                if raw.startswith(LEVEL_PREFIX):
+                    self._note_level(raw)
+                    continue
                 line = raw.decode("utf-8", errors="replace").rstrip("\n")
                 self._log_buffer.append(line)
                 # Forward the opt-in A/V-sync instrumentation to the journal so
@@ -477,6 +493,17 @@ class Streamer:
                     self._last_error = "YouTube rejected the stream key"
         except Exception as e:  # pragma: no cover
             logger.exception("stderr reader crashed: %s", e)
+
+    def _note_level(self, raw: bytes) -> None:
+        """Track how long the once-a-second input level has sat below MIC_OFF_DB."""
+        try:
+            db = float(raw[len(LEVEL_PREFIX):])
+        except ValueError:
+            return
+        if db >= MIC_OFF_DB:
+            self._quiet_since = None
+        elif self._quiet_since is None:
+            self._quiet_since = time.monotonic()
 
     def _diagnose_start_timeout(self) -> str:
         """Explain a STARTING timeout from what the subprocess printed.

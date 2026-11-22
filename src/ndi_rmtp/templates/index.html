@@ -217,6 +217,12 @@
       </div>
     </section>
 
+    {# The encoder's input level has sat near digital silence; a quiet room never gets that low. #}
+    <section class="card streaming-only" id="mic-warning" role="alert">
+      <h2>No sound from the pulpit</h2>
+      <p class="yt-sub">The pulpit mic is sending silence. Check that it's turned on at the sound board.</p>
+    </section>
+
     {# Shown while streaming whenever we have NOT confirmed the stream live —
        which covers both "unlisted, actually fine" and "never went live". We
        cannot tell those apart, so this card diagnoses nothing; it leads with
@@ -428,6 +434,7 @@
         document.body.dataset.sacrament = data.sacrament_mode ? "true" : "false";
         document.body.dataset.intro = data.intro_mode ? "true" : "false";
         document.body.dataset.introAvailable = data.intro_available ? "true" : "false";
+        document.body.dataset.micOff = data.mic_off ? "true" : "false";
 
         // Mirror the live uptime into the streaming-page chip.
         const chipUptime = document.querySelector(".chip-uptime");

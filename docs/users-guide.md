@@ -228,6 +228,7 @@ sacrament or a prayer.
 | The page doesn't load at all | Check you're on the building's wifi or ethernet. Refresh once. |
 | "(no sources found)" in the NDI Source dropdown | Camera is probably off — flip the camera switch and wait 30 seconds. |
 | The Start button does nothing / shows a red error banner at the top of the page | Read the message; it usually tells you what to check. If it tells you to contact someone, do that. |
+| Red **No sound from the pulpit** card while streaming | The pulpit mic is off. Turn it on at the sound board; the card clears within a few seconds. |
 | YouTube shows buffering / "reconnecting" for viewers | Drop quality from high → medium → low (see section 8). |
 | The appliance feels slow / temperature chip is red | Stop the stream, wait a few minutes, then try again. If it goes red again immediately, contact the Stake Tech Specialist. |
 | Anything weird that this guide doesn't cover | Contact your Stake Technology Specialist. |

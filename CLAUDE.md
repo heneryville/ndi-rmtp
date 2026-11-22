@@ -83,6 +83,10 @@ all our C modifications) gets applied to a clean upstream clone by
 - `--sacrament_image PATH`, `--intro_image PATH`, `--intro_audio_dir DIR`,
   `--start_mode` flags, plus stdin `mode live|sacrament|intro` control
   (new `src/hymns.c/.h` decodes the hymn MP3s)
+- `[level] <dBFS>` on stderr once a second — the NDI input RMS before any
+  intro/sacrament/mute replacement. `streamer.py` keeps these out of the log
+  tail and sets `mic_off` after 10 s below −80 dBFS (South measured: off −94,
+  on-but-quiet −63, speech −20…−35). Hidden during sacrament.
 - CBR + zerolatency x264 tuning (`nal-hrd=cbr`, `force-cfr=1`, `tune=zerolatency`)
 - 2-second GOP (`gop_size = 60`)
 

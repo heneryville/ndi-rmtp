@@ -1,3 +1,17 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3982384..e76a9a4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -36,6 +36,9 @@ target_include_directories(ndi-streamer PRIVATE ${INCLUDE_DIRS})
+ target_link_libraries(ndi-streamer PRIVATE ${NDI_LIBS}
+     FFMPEG::avutil FFMPEG::avformat FFMPEG::avcodec
+     FFMPEG::swscale FFMPEG::swresample)
++if(UNIX AND NOT APPLE)
++    target_link_libraries(ndi-streamer PRIVATE m)
++endif()
+ 
+ if (WIN32)
+   install(TARGETS ndi-streamer RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX}/ndi-streamer)
 diff --git a/src/ffmpeg_output.c b/src/ffmpeg_output.c
 index 0a91d62..a573f1a 100644
 --- a/src/ffmpeg_output.c
@@ -672,15 +686,16 @@ index 0000000..e0628d9
 +
 +#endif
 diff --git a/src/ndi_streamer.c b/src/ndi_streamer.c
-index 399a4eb..347eb82 100644
+index 399a4eb..44b7400 100644
 --- a/src/ndi_streamer.c
 +++ b/src/ndi_streamer.c
-@@ -5,15 +5,41 @@
+@@ -5,15 +5,42 @@
  // https://opensource.org/licenses/MIT.
  
  #include <stdio.h>
 +#include <stdlib.h>
 +#include <errno.h>
++#include <math.h>
 +#include <signal.h>
 +#include <stdatomic.h>
 +#include <string.h>
@@ -717,7 +732,7 @@ index 399a4eb..347eb82 100644
  typedef struct AppOptions {
      char ndi_input_addr[255];
      char output[255];
-@@ -22,8 +48,235 @@ typedef struct AppOptions {
+@@ -22,8 +49,259 @@ typedef struct AppOptions {
      char audio_encoder[40];
      int video_bitrate;
      int audio_bitrate;
@@ -950,10 +965,34 @@ index 399a4eb..347eb82 100644
 +    memset(f->p_data, 0, (size_t)stride * (size_t)f->no_channels);
 +}
 +
++// Prints the incoming (pre-intro/sacrament/mute) RMS level once a second as "[level] -63.2".
++static void
++meter_audio(const NDIlib_audio_frame_v3_t *f)
++{
++    static double sum_sq = 0;
++    static long samples = 0;
++    int stride = f->channel_stride_in_bytes > 0
++            ? f->channel_stride_in_bytes
++            : f->no_samples * (int)sizeof(float);
++    for (int c = 0; c < f->no_channels; c++) {
++        const float *p = (const float *)(f->p_data + (size_t)c * stride);
++        for (int i = 0; i < f->no_samples; i++) {
++            sum_sq += (double)p[i] * p[i];
++        }
++    }
++    samples += f->no_samples;
++    if (f->sample_rate > 0 && samples >= f->sample_rate) {
++        double ms = sum_sq / ((double)samples * (f->no_channels > 0 ? f->no_channels : 1));
++        fprintf(stderr, "[level] %.1f\n", ms > 0 ? 10.0 * log10(ms) : -120.0);
++        sum_sq = 0;
++        samples = 0;
++    }
++}
++
  AppOptions
  read_params(int argc, char **argv);
  
-@@ -39,7 +292,7 @@ main(int argc, char **argv)
+@@ -39,7 +317,7 @@ main(int argc, char **argv)
          printf("[ERROR] codec '%s' not found\n", opts.video_encoder);
          return 1;
      }
@@ -962,7 +1001,7 @@ index 399a4eb..347eb82 100644
          printf("[ERROR] codec '%s' not found\n", opts.audio_encoder);
          return 1;
      }
-@@ -58,10 +311,24 @@ main(int argc, char **argv)
+@@ -58,10 +336,24 @@ main(int argc, char **argv)
          source.p_url_address = opts.ndi_input_addr;
      }
  
@@ -988,7 +1027,7 @@ index 399a4eb..347eb82 100644
      };
  
      NDIlib_recv_instance_t recv = NDIlib_recv_create_v3(&recv_create_desc);
-@@ -71,6 +338,12 @@ main(int argc, char **argv)
+@@ -71,6 +363,12 @@ main(int argc, char **argv)
          return 1;
      }
  
@@ -1001,7 +1040,7 @@ index 399a4eb..347eb82 100644
      char ffmpeg_output_format[30];
      if (strcmp(opts.output_format, "rtmp") == 0) {
          snprintf(ffmpeg_output_format, sizeof ffmpeg_output_format, "flv");
-@@ -106,8 +379,21 @@ main(int argc, char **argv)
+@@ -106,8 +404,21 @@ main(int argc, char **argv)
              continue;
          }
  
@@ -1024,7 +1063,7 @@ index 399a4eb..347eb82 100644
  
          int width = 0, height = 0;
          AVRational frame_rate = {};
-@@ -127,10 +413,17 @@ main(int argc, char **argv)
+@@ -127,10 +438,17 @@ main(int argc, char **argv)
  
          ffmpeg_output_close_codecs(fa_ctx);
  
@@ -1045,7 +1084,7 @@ index 399a4eb..347eb82 100644
  
          if (ffmpeg_output_write_header(fa_ctx, &output_options) < 0) {
              printf("[ERROR] %s", fa_ctx->error_str);
-@@ -139,17 +432,104 @@ main(int argc, char **argv)
+@@ -139,17 +457,104 @@ main(int argc, char **argv)
  
          fc_reset(fc_ctx);
  
@@ -1154,7 +1193,7 @@ index 399a4eb..347eb82 100644
  
                  NDIlib_recv_free_video_v2(recv, &v_frame);
  
-@@ -158,18 +538,53 @@ main(int argc, char **argv)
+@@ -158,18 +563,54 @@ main(int argc, char **argv)
                      break;
                  }
              }
@@ -1181,6 +1220,7 @@ index 399a4eb..347eb82 100644
 +                }
 +                audio_mode = mode;
 +                if (a_frame.p_data && a_frame.no_samples > 0) {
++                    meter_audio(&a_frame);
 +                    if (mode == MODE_INTRO) {
 +                        hymn_fill(hymns, (uint8_t *)a_frame.p_data,
 +                                  a_frame.channel_stride_in_bytes,
@@ -1210,7 +1250,7 @@ index 399a4eb..347eb82 100644
  
                  while ((frame = fc_ndi_audio_frame_to_avframe(
                                  fc_ctx, fa_ctx->audio_codec_ctx, NULL))
-@@ -189,6 +604,10 @@ main(int argc, char **argv)
+@@ -189,6 +630,10 @@ main(int argc, char **argv)
  
      free_frame_converter_ctx(&fc_ctx);
  
@@ -1221,7 +1261,7 @@ index 399a4eb..347eb82 100644
      NDIlib_recv_destroy(recv);
  
      NDIlib_destroy();
-@@ -210,6 +629,7 @@ find_ndi_source(NDIlib_source_t *source)
+@@ -210,6 +655,7 @@ find_ndi_source(NDIlib_source_t *source)
          uint32_t no_sources = 0;
          printf("Looking for sources");
  
@@ -1229,7 +1269,7 @@ index 399a4eb..347eb82 100644
          for (size_t i = 1; !no_sources; ++i) {
              printf(i % 4 == 0 ? "\033[3D   \033[3D" : ".");
              fflush(stdout);
-@@ -217,6 +637,22 @@ find_ndi_source(NDIlib_source_t *source)
+@@ -217,6 +663,22 @@ find_ndi_source(NDIlib_source_t *source)
              p_sources = NDIlib_find_get_current_sources(p_find, &no_sources);
          }
  
@@ -1252,7 +1292,7 @@ index 399a4eb..347eb82 100644
          if (!p_sources) {
              printf("\n\nNo sources available\n");
              break;
-@@ -279,6 +715,14 @@ const ProgramOption options[] = {
+@@ -279,6 +741,14 @@ const ProgramOption options[] = {
      { "h,help", "show help", 1 },
      { "video_bitrate", "video bitrate (optional, by default '30000000')", 0 },
      { "audio_bitrate", "audio bitrate (optional, by default '320000')", 0 },
@@ -1267,7 +1307,7 @@ index 399a4eb..347eb82 100644
      { NULL, NULL, 0 },
  };
  
-@@ -298,6 +742,7 @@ read_params(int argc, char **argv)
+@@ -298,6 +768,7 @@ read_params(int argc, char **argv)
      sprintf(res.output, "rtsp://127.0.0.1:8554/live.sdp");
      res.video_bitrate = 30000000;
      res.audio_bitrate = 320000;
@@ -1275,7 +1315,7 @@ index 399a4eb..347eb82 100644
  
      for (; (c = op_parse(argc, argv, op_ctx, &opt)) != -1;) {
          switch (c) {
-@@ -352,6 +797,47 @@ read_params(int argc, char **argv)
+@@ -352,6 +823,47 @@ read_params(int argc, char **argv)
                      res.audio_bitrate = (int)si;
                  }
              }

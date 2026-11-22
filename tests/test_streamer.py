@@ -656,3 +656,48 @@ async def test_production_spawn_passes_intro_flags_including_after_restart(png_c
     assert flag(again, "--intro_image") == str(streamer_mod.INTRO_PNG_CACHE)
     assert flag(again, "--intro_audio_dir") == "/opt/ndi-rmtp/hymns"
     await streamer.stop()
+
+
+# ---- pulpit mic level -----------------------------------------------------------
+
+def _level(db: float) -> dict:
+    return {"type": "stderr", "line": f"[level] {db:.1f}"}
+
+
+async def _wait_mic_off(streamer, expected: bool) -> None:
+    for _ in range(60):
+        if streamer.status().mic_off is expected:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"mic_off never became {expected}")
+
+
+async def test_quiet_input_flags_mic_off_and_stays_out_of_the_log(monkeypatch):
+    monkeypatch.setattr(streamer_mod, "MIC_OFF_AFTER_S", 0.2)
+    cfg = _config()
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args(
+        [STREAMING_LINE, _level(-94.0), {"type": "sleep", "seconds": 0.4}, _level(-94.0),
+         {"type": "sleep", "seconds": 0.3}, _level(-63.0)])
+
+    await streamer.start("SRC", "key", "medium")
+    await _wait_state(streamer, "STREAMING")
+    await _wait_mic_off(streamer, True)
+    assert streamer.status().to_dict()["mic_off"] is True
+    # A quiet-but-on room (-63 dB) is not "off".
+    await _wait_mic_off(streamer, False)
+    assert not any(l.startswith("[level]") for l in streamer.status().log_tail)
+    await streamer.stop()
+
+
+async def test_mic_off_not_flagged_during_sacrament(monkeypatch, png_caches):
+    monkeypatch.setattr(streamer_mod, "MIC_OFF_AFTER_S", 0.0)
+    cfg = _ward_config(png_caches)
+    streamer = Streamer(binary_path=Path("unused"), config_getter=lambda: cfg)
+    streamer._spawn_argv, streamer._spawn_env = _fake_args([STREAMING_LINE, _level(-94.0)])
+
+    await streamer.start("SRC", "key", "medium", mode="sacrament")
+    await _wait_state(streamer, "STREAMING")
+    await asyncio.sleep(0.2)
+    assert streamer.status().mic_off is False
+    await streamer.stop()

@@ -180,7 +180,7 @@
     {# Step 3: pick a scheduled or running broadcast, or name a new one. #}
     <section class="card setup-only step-broadcast" id="pick-step">
       <h2>Pick the YouTube stream</h2>
-      <p class="yt-sub" id="pick-note">Loading this ward's streams…</p>
+      <p class="yt-sub loading" id="pick-note">Loading this ward's streams…</p>
       <div class="pick-list" id="pick-list"></div>
       <div class="pick-row pick-new">
         <span class="pick-title">New stream</span>
@@ -886,6 +886,7 @@
     async function loadPicks(ward) {
       pick.list.innerHTML = ""; pick.skip.hidden = true;
       pick.note.classList.remove("err");
+      pick.note.classList.add("loading");
       pick.note.textContent = "Loading this ward's streams…";
       let data;
       try {
@@ -893,11 +894,13 @@
         data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
       } catch (e) {
+        pick.note.classList.remove("loading");
         pick.note.textContent = e.message; pick.note.classList.add("err"); pick.skip.hidden = false;
         pick.defaultTitle = "";
         return;
       }
       if (currentWard() !== ward) return;
+      pick.note.classList.remove("loading");
       pick.defaultTitle = data.default_title;
       if (!pick.title.value || pick.title.dataset.auto === "true") { pick.title.value = data.default_title; pick.title.dataset.auto = "true"; }
       pick.privacy.innerHTML = (data.privacy_choices || []).map(c =>

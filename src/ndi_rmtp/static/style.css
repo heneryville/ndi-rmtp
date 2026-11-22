@@ -662,8 +662,10 @@ body[data-state="STOPPING"] select[name="active_ward"] {
 .golive-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .golive-actions:not(:has(:not([hidden]))) { display: none; }
 @keyframes gl-spin { to { transform: rotate(360deg); } }
+.yt-sub.loading::before { content: ""; display: inline-block; width: .9em; height: .9em; margin-right: .5em; vertical-align: -.12em;
+  border: 2px solid var(--primary); border-top-color: transparent; border-radius: 50%; animation: gl-spin .8s linear infinite; }
 @media (max-width: 520px) { .gl-step { grid-template-columns: 1.4rem 1fr; } .gl-detail { grid-column: 2; } }
-@media (prefers-reduced-motion: reduce) { .gl-active .gl-icon { animation: none; } .golive-bar span { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gl-active .gl-icon { animation: none; } .golive-bar span { transition: none; } .yt-sub.loading::before { animation: none; } }
 
 /* -------------------------------------------------------------------------
  * Stream page steps: ward → connect YouTube or pick a stream → live

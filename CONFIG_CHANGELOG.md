@@ -14,6 +14,7 @@ often need to trace.
 
 ## South (`config.south.toml`)
 
+- **v10** — 2026-11-21 — Sacrament hymns (`sacrament_audio_dir`); first full deploy of the merged intro work (mic warning, MUTED badge). active_ward back to Jordan Willows 7th Ward after Test Ward testing. No keys changed.
 - **v9** — 2026-11-21 — Intro screen: `intro_image` per ward + `intro_audio_dir` (hymns). Kept operator drift: quality medium, default preset Stand Far. No keys changed.
 - **v8** — 2026-11-07 — Snow Springs Ward gets its own key again (`…-7jt7` → `xt63-…-dew5`). Its YouTube sign-in still binds the shared stream until it reconnects. Also first deploy of v7.
 - **v7** — 2026-11-01 — Sacrament images switched to the new wheat cards (`sacrament/<ward>_sacrament.png`); old SVGs removed. No keys changed.

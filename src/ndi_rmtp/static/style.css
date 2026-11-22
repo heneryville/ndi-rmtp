@@ -574,7 +574,7 @@ body[data-state="STOPPING"] select[name="active_ward"] {
 .yt-steps-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .yt-help-intro { margin: 0; }
 #mic-warning { display: none; border-color: var(--danger); }
-#mic-warning h2 { color: #f87171; }
+#mic-warning h2 { color: #f87171; margin: 0; }
 body[data-mic-off="true"] #mic-warning { display: block; }
 
 .hint {

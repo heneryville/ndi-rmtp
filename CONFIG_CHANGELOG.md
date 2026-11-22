@@ -14,6 +14,7 @@ often need to trace.
 
 ## South (`config.south.toml`)
 
+- **v9** — 2026-11-21 — Intro screen: `intro_image` per ward + `intro_audio_dir` (hymns). Kept operator drift: quality medium, default preset Stand Far. No keys changed.
 - **v8** — 2026-11-07 — Snow Springs Ward gets its own key again (`…-7jt7` → `xt63-…-dew5`). Its YouTube sign-in still binds the shared stream until it reconnects. Also first deploy of v7.
 - **v7** — 2026-11-01 — Sacrament images switched to the new wheat cards (`sacrament/<ward>_sacrament.png`); old SVGs removed. No keys changed.
 - **v6** — 2026-10-10 — Added `[youtube]` OAuth client (Snow Springs Stake Streaming)

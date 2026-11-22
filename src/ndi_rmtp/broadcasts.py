@@ -185,6 +185,9 @@ class BroadcastManager:
             for b in await self._client.list_broadcasts(ward, status):
                 if self._other_wards(b, ward) or b.life_cycle_status not in _OPEN_STATES:
                     continue
+                # Studio's hidden "Stream now" placeholder is the only upcoming broadcast with no time.
+                if status == "upcoming" and b.scheduled_start is None:
+                    continue
                 rows.append({
                     "id": b.id, "title": b.title, "status": b.life_cycle_status, "privacy": b.privacy,
                     "scheduled_start": b.scheduled_start.isoformat() if b.scheduled_start else None,

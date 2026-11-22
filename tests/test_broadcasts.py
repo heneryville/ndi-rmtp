@@ -457,6 +457,13 @@ async def test_choices_lists_open_broadcasts_but_not_other_wards(setup):
     assert [r["id"] for r in await mgr.choices("W")] == ["now", "studio", "later"]
 
 
+async def test_choices_hides_studios_untimed_stream_now_placeholder(setup):
+    mgr, client, _ = setup
+    client.lists["upcoming"] = [bc("placeholder", ours=False, start=None), bc("later", start=NOW + timedelta(days=7))]
+    client.lists["active"] = [bc("now", status="live", ours=False, start=None)]
+    assert [r["id"] for r in await mgr.choices("W")] == ["now", "later"]
+
+
 async def test_prepare_with_title_creates_new_even_when_one_is_reusable(setup):
     mgr, client, _ = setup
     client.lists["upcoming"] = [bc("old", start=NOW - timedelta(hours=1))]

@@ -25,6 +25,7 @@ active_ward = "Test Ward"
 rtmp_url = "rtmp://a.rtmp.youtube.com/live2"
 quality = "high"
 intro_audio_dir = "/opt/ndi-rmtp/hymns"
+sacrament_audio_dir = "/opt/ndi-rmtp/sacrament-hymns"
 
 # Each ward's `key` is its YouTube stream key (YouTube Studio -> Go Live ->
 # Stream key). sacrament_image points at an SVG/PNG in the sacrament/ dir;

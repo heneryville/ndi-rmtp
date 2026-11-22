@@ -80,7 +80,7 @@ round-trips it.
 all our C modifications) gets applied to a clean upstream clone by
 `scripts/dev-setup-mac.sh` and `scripts/install.sh`. The patch adds:
 - `--no_audio` flag (omits the audio stream entirely)
-- `--sacrament_image PATH`, `--intro_image PATH`, `--intro_audio_dir DIR`,
+- `--sacrament_image PATH`, `--intro_image PATH`, `--intro_audio_dir DIR`, `--sacrament_audio_dir DIR`,
   `--start_mode` flags, plus stdin `mode live|sacrament|intro` control
   (new `src/hymns.c/.h` decodes the hymn MP3s)
 - `[level] <dBFS>` on stderr once a second — the NDI input RMS before any
@@ -129,7 +129,9 @@ order, new track each time intro is entered), so pacing and PTS are untouched.
 Hymns live in `/opt/ndi-rmtp/hymns` (`[stream] intro_audio_dir`), fetched by
 `scripts/fetch-hymns.py` from `scripts/hymns.txt` during `install.sh`. They sit
 outside `app/` so `rsync --delete` doesn't wipe them; MP3s are not committed;
-a fetch failure only warns (intro is then silent). **Church accompaniment
+a fetch failure only warns (intro is then silent). Sacrament mode does the same
+with `scripts/sacrament-hymns.txt` → `/opt/ndi-rmtp/sacrament-hymns`
+(`sacrament_audio_dir`, `--sacrament_audio_dir`); no files means silence. **Church accompaniment
 recordings only** — never Tabernacle Choir (commercial, Content-ID matched).
 
 ### Two pages share one camera card

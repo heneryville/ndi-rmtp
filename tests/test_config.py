@@ -333,3 +333,4 @@ def test_intro_defaults(tmp_path):
     loaded = Config.load(path)
     assert loaded.stream.wards[0].intro_image == ""
     assert loaded.stream.intro_audio_dir == "/opt/ndi-rmtp/hymns"
+    assert loaded.stream.sacrament_audio_dir == "/opt/ndi-rmtp/sacrament-hymns"

@@ -140,6 +140,10 @@ say "Fetching intro hymns"
 python3 "$PROJECT_ROOT/scripts/fetch-hymns.py" "$PROJECT_ROOT/scripts/hymns.txt" "$INSTALL_ROOT/hymns" \
     || say "WARNING: hymn download failed; intro will be silent"
 chmod 755 "$INSTALL_ROOT/hymns" 2>/dev/null || true
+say "Fetching sacrament hymns"
+python3 "$PROJECT_ROOT/scripts/fetch-hymns.py" "$PROJECT_ROOT/scripts/sacrament-hymns.txt" "$INSTALL_ROOT/sacrament-hymns" \
+    || say "WARNING: sacrament hymn download failed; sacrament will be silent"
+chmod 755 "$INSTALL_ROOT/sacrament-hymns" 2>/dev/null || true
 cd "$INSTALL_ROOT/app"
 sudo -u "$SVC_USER" -H env "PATH=/usr/local/bin:$PATH" uv sync
 

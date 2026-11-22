@@ -108,6 +108,7 @@ def build_args(
     sacrament_image: Optional[Path] = None,
     intro_image: Optional[Path] = None,
     intro_audio_dir: Optional[Path] = None,
+    sacrament_audio_dir: Optional[Path] = None,
     start_mode: str = "live",
 ) -> list[str]:
     """Build the ndi-streamer argv. Validated against the real binary in Phase 0.
@@ -155,6 +156,8 @@ def build_args(
         args.extend(["--intro_image", str(intro_image)])
     if intro_audio_dir is not None:
         args.extend(["--intro_audio_dir", str(intro_audio_dir)])
+    if sacrament_audio_dir is not None:
+        args.extend(["--sacrament_audio_dir", str(sacrament_audio_dir)])
     args.extend(["--start_mode", start_mode])
     return args
 
@@ -386,6 +389,7 @@ class Streamer:
                 env_overrides = self._spawn_env or {}
             else:
                 hymns = cfg.stream.intro_audio_dir
+                sacrament_hymns = cfg.stream.sacrament_audio_dir
                 argv = build_args(
                     self._binary, source, cfg.stream.rtmp_url,
                     stream_key, quality,
@@ -393,6 +397,8 @@ class Streamer:
                     sacrament_image=self._last_sacrament_png,
                     intro_image=self._last_intro_png,
                     intro_audio_dir=Path(hymns) if self._last_intro_png and hymns else None,
+                    sacrament_audio_dir=(Path(sacrament_hymns)
+                                         if self._last_sacrament_png and sacrament_hymns else None),
                     start_mode=mode,
                 )
                 env_overrides = {}

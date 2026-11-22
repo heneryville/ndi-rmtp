@@ -63,6 +63,7 @@ class StreamConfig:
     rtmp_url: str = DEFAULT_RTMP_URL
     quality: str = "high"
     intro_audio_dir: str = "/opt/ndi-rmtp/hymns"
+    sacrament_audio_dir: str = "/opt/ndi-rmtp/sacrament-hymns"
 
     def find_ward(self, name: str) -> Ward | None:
         return next((w for w in self.wards if w.name == name), None)

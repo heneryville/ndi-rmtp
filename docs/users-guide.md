@@ -109,7 +109,8 @@ again; a different hymn starts. **Mute** silences the hymns too.
 
 When the deacons stand to begin the sacrament, click the purple
 **Sacrament** button. The live camera view is replaced on YouTube by
-the ward's sacrament screen, and the audio is silenced. The stream
+the ward's sacrament screen, and the chapel audio is replaced by a
+sacrament hymn on piano. The stream
 stays live the whole time — viewers don't see a "reconnecting" gap.
 
 ![Sacrament mode active — purple banner on the preview, button now reads "Exit Sacrament"](users-guide-screenshots/02-sacrament-mode.png)

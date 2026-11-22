@@ -644,6 +644,7 @@ async def test_production_spawn_passes_intro_flags_including_after_restart(png_c
     assert flag(first, "--start_mode") == "intro"
     assert flag(first, "--intro_image") == str(streamer_mod.INTRO_PNG_CACHE)
     assert flag(first, "--intro_audio_dir") == "/opt/ndi-rmtp/hymns"
+    assert flag(first, "--sacrament_audio_dir") == "/opt/ndi-rmtp/sacrament-hymns"
 
     await streamer.set_intro_mode(False)
     await streamer.set_sacrament_mode(True)
@@ -655,6 +656,7 @@ async def test_production_spawn_passes_intro_flags_including_after_restart(png_c
     assert flag(again, "--start_mode") == "sacrament"
     assert flag(again, "--intro_image") == str(streamer_mod.INTRO_PNG_CACHE)
     assert flag(again, "--intro_audio_dir") == "/opt/ndi-rmtp/hymns"
+    assert flag(again, "--sacrament_audio_dir") == "/opt/ndi-rmtp/sacrament-hymns"
     await streamer.stop()
 
 

@@ -456,7 +456,8 @@ absorbs input-dim variation and the encoder/muxer stay stable.
     commit.
 - `sacrament/*.png` are generated, not hand-edited: change the template in
   `scripts/render-overlays.py` and re-run it on a Mac (headless Chrome, fonts
-  in `sacrament/fonts/`). `lehi_25th_ward.png` is the ward's own art.
+  in `sacrament/fonts/`). `lehi_25th_ward.png` and `lehi_25th_ward_intro_art.png` are the ward's own art
+  (named so the renderer's `<ward>_<kind>.png` output can't overwrite them).
 - The integration test (`tests/test_integration.py`) skips by default and
   has never been run end-to-end. Don't trust that it actually passes
   against a real source until someone has run it with

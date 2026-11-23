@@ -54,7 +54,7 @@ intro_image = "sacrament/jordan_willows_2nd_ward_intro.png"
 name = "Lehi 25th Ward"
 key = "REPLACE_WITH_YOUR_YOUTUBE_STREAM_KEY"
 sacrament_image = "sacrament/lehi_25th_ward.png"
-intro_image = "sacrament/lehi_25th_ward_intro.png"
+intro_image = "sacrament/lehi_25th_ward_intro_art.png"
 
 [[stream.wards]]
 name = "Pioneer Crossing Ward"

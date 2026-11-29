@@ -129,6 +129,9 @@ class NDIDiscovery:
                 if not line:
                     break  # EOF
                 text = line.decode("utf-8", errors="replace")
+                # The list is complete once the prompt appears; with stdin at EOF the binary then reprints it endlessly.
+                if "select source" in text:
+                    break
                 lines_text.append(text)
                 if _SOURCE_RE.match(text.rstrip("\n")):
                     seen_source = True

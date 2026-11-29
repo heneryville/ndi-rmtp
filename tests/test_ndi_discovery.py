@@ -16,6 +16,7 @@ def _make_discovery(
     ttl_s: float = 0.2,
     delays: list[float] | None = None,
     hang: bool = False,
+    spam: bool = False,
 ) -> NDIDiscovery:
     d = NDIDiscovery(binary_path=Path("unused"), ttl_s=ttl_s)
     d._spawn_argv = [sys.executable, str(FIXTURES / "fake_ndi_lister.py")]
@@ -24,6 +25,8 @@ def _make_discovery(
         env["FAKE_NDI_LISTER_DELAYS"] = json.dumps(delays)
     if hang:
         env["FAKE_NDI_LISTER_HANG"] = "1"
+    if spam:
+        env["FAKE_NDI_LISTER_SPAM"] = "1"
     d._spawn_env = env
     return d
 
@@ -142,3 +145,17 @@ async def test_discovery_returns_promptly_when_binary_hangs_at_prompt():
 
     assert [s.name for s in sources] == ["ONE (X)"]
     assert elapsed < 3.0, f"returned in {elapsed:.1f}s; should stop once the burst ends"
+
+
+async def test_discovery_stops_at_the_prompt_when_the_binary_spams_it():
+    """Regression: with stdin at EOF the real binary prints its prompt millions of times a second.
+
+    Reading that to the capture deadline pinned the event loop for 6 s and stalled every request.
+    """
+    d = _make_discovery(["Available NDI sources:", "    1. ONE (X) (1.2.3.4:5961)"], spam=True)
+    start = asyncio.get_running_loop().time()
+    sources = await d.list()
+    elapsed = asyncio.get_running_loop().time() - start
+
+    assert [s.name for s in sources] == ["ONE (X)"]
+    assert elapsed < 1.0, f"returned in {elapsed:.1f}s; should stop at the prompt"

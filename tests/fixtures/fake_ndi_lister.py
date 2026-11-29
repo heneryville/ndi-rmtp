@@ -11,6 +11,8 @@ discovery reader can be tested against it:
                             exiting. Models the interactive
                             "select source" prompt, which means stdout never
                             reaches EOF.
+    FAKE_NDI_LISTER_SPAM    "1" to print the prompt forever after the list.
+                            Models the real binary when its stdin hits EOF.
 """
 from __future__ import annotations
 
@@ -27,6 +29,9 @@ def main() -> int:
         if i < len(delays) and delays[i]:
             time.sleep(float(delays[i]))
         print(line, flush=True)
+    if os.environ.get("FAKE_NDI_LISTER_SPAM") == "1":
+        while True:
+            print('select source (r - retry, e - exit): couldn\'t convert input "" to number', flush=True)
     if os.environ.get("FAKE_NDI_LISTER_HANG") == "1":
         while True:
             time.sleep(3600)

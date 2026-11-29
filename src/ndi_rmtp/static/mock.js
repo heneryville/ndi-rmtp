@@ -18,6 +18,18 @@
   const params = new URLSearchParams(location.search);
   if (params.get("mock") !== "1") return;
 
+  function ytApiPayload() {
+    const uptime = mock.started_at ? (Date.now() - mock.started_at) / 1000 : 0;
+    const manualWaiting = mock.manualStart && !(mock.manualLiveAt && Date.now() - mock.manualLiveAt > 5000);
+    const live = mock.state === "STREAMING" && uptime > 15 && !manualWaiting;
+    return {
+      mode: "api", connected: true, needs_reconnect: false, channel_title: "Mock Ward Channel",
+      state: live ? "live" : (mock.state === "IDLE" ? "none" : "ready"),
+      watch_url: mock.state === "IDLE" ? "" : "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      manual_start: mock.manualStart && !live, go_live_error: null,
+    };
+  }
+
   // ---- Mock state ---------------------------------------------------------
   // A small state machine mirroring the real one. `state` transitions on
   // button clicks (Start / Stop) with realistic latency; /api/status reads
@@ -167,7 +179,7 @@
         privacy: mock.privacy || "unlisted", privacy_choices: ["public", "unlisted", "private"],
         broadcasts: params.get("picks") === "0" ? [] : [
           { id: "mockToday", title: `${ward} Sacrament - ${today}`, status: "ready", privacy: "unlisted", scheduled_start: day(0, 10), watch_url: "" },
-          { id: "mockConf", title: "Stake Conference", status: "ready", privacy: "public", scheduled_start: day(7, 10), watch_url: "" },
+          { id: "mockConf", title: "Stake Conference", status: "ready", privacy: "public", scheduled_start: day(7, 10), watch_url: "", auto_start: false },
         ].concat(mock.stoppedAt && Date.now() - mock.stoppedAt < 600000 ? [{ id: "mockStopped", title: `${ward} Sacrament - ${today}`,
           status: "live", privacy: "unlisted", scheduled_start: day(0, 9), watch_url: "", ending_at: new Date(mock.stoppedAt + 600000).toISOString() }] : []),
         past: [
@@ -177,16 +189,10 @@
         last_sweep: { at: day(0, 6), error: null },
       } };
     }
+    if (u.startsWith("/api/youtube/go-live")) { mock.manualLiveAt = Date.now(); return { status: 200, json: { ...ytApiPayload(), state: "testing" } }; }
     if (u.startsWith("/api/youtube")) {
       const pinned = new URLSearchParams(location.search).get("yt");
-      if (mock.ytConnected) {
-        const uptime = mock.started_at ? (Date.now() - mock.started_at) / 1000 : 0;
-        return { status: 200, json: {
-          mode: "api", connected: true, needs_reconnect: false, channel_title: "Mock Ward Channel",
-          state: mock.state === "STREAMING" && uptime > 15 ? "live" : (mock.state === "IDLE" ? "none" : "ready"),
-          watch_url: mock.state === "IDLE" ? "" : "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        } };
-      }
+      if (mock.ytConnected) return { status: 200, json: ytApiPayload() };
       const state = pinned || (mock.state === "STREAMING" ? "not_visible" : "scheduled");
       return {
         status: 200,
@@ -202,6 +208,8 @@
       };
     }
     if (u.startsWith("/api/start") && method === "POST") {
+      // The "Stake Conference" pick is a manual-start Studio broadcast: it waits for Go live now.
+      mock.manualStart = Boolean(formBody && formBody.get("broadcast_id") === "mockConf"); mock.manualLiveAt = null;
       if (mock.state !== "IDLE" && mock.state !== "ERROR") return { status: 409, json: { detail: "stream already running" } };
       // Mimic the real handler: camera, then (API mode) ~2 s creating the broadcast, then the encoder.
       const api = mock.ytConnected && !(formBody && formBody.get("skip_youtube"));

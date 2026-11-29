@@ -94,6 +94,8 @@ main {
   margin: 1rem auto;
   padding: 0 0.75rem;
   display: grid;
+  /* minmax(0, …) so one wide child can't widen the page past the phone screen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.85rem;
 }
 
@@ -129,8 +131,8 @@ body[data-state="ERROR"] .streaming-only { display: none !important; }
    left and the uptime timer on the right. Not a card — sits flush against
    the main gutter to feel like part of the header. */
 .stream-chip {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 0.75rem;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
   padding: 0.75rem 1rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -561,7 +563,7 @@ body[data-state="STOPPING"] select[name="active_ward"] {
   font-size: 0.72rem; font-weight: 700;
 }
 
-.chip-right { display: flex; align-items: center; gap: 0.85rem; flex-shrink: 0; }
+.chip-right { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem 0.85rem; margin-left: auto; }
 .chip-live {
   display: inline-flex; align-items: center; gap: 0.35rem;
   font-size: 0.78rem; text-decoration: none; white-space: nowrap;

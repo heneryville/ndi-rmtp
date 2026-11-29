@@ -211,6 +211,9 @@ whole feature and every ward streams from its pasted key as before. Setup:
   the sweep ends any of ours left live after a restart lost the timer.
 - A marked, bound broadcast scheduled within 12 h is reused (failed Start,
   crash, restart). Older `active` ones are completed first, never reused.
+- A picked Studio broadcast with auto-start off is pushed live from `status()`.
+  Studio enables the monitor stream, so YouTube only accepts `ready → testing → live`;
+  a direct `ready → live` returns `invalidTransition` forever.
 - Retention deletes only broadcasts whose description carries
   `ndi-rmtp; auto-deletes`, 2 days after `actualEndTime` (the General Handbook
   asks that ordinance streams be deleted within a day). A keep from **any**

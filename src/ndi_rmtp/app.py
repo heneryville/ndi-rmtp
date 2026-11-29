@@ -278,6 +278,14 @@ def build_app(
         data["mode"] = "scrape"
         return data
 
+    @app.post("/api/youtube/go-live", dependencies=[Depends(require_auth)])
+    async def api_youtube_go_live():
+        cfg = get_config()
+        ward = cfg.stream.active()
+        if ward is None or _yt_ward(cfg, ward.name) is None or youtube_services.manager.is_manual(ward.name):
+            raise HTTPException(status_code=409, detail="This stream isn't using a YouTube broadcast the appliance can start.")
+        return await youtube_services.manager.go_live_now(ward.name)
+
     @app.post("/api/start", dependencies=[Depends(require_auth)])
     async def api_start(
         source: str = Form(...),

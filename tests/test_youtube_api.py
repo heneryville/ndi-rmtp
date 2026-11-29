@@ -120,6 +120,13 @@ async def test_unmarked_broadcast_is_not_ours():
     assert (await _client(h).get_broadcast("W", "b1")).is_ours is False
 
 
+async def test_studio_broadcast_reports_monitor_stream_and_manual_start():
+    item = _bc()
+    item["contentDetails"].update(enableAutoStart=False, monitorStream={"enableMonitorStream": True})
+    b = await _client(lambda r: httpx.Response(200, json={"items": [item]})).get_broadcast("W", "b1")
+    assert (b.auto_start, b.monitor_stream) == (False, True)
+
+
 async def test_non_json_error_body_is_youtube_error():
     with pytest.raises(YouTubeError) as e:
         await _client(lambda r: httpx.Response(503, text="<html>down</html>")).get_broadcast("W", "b1")

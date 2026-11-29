@@ -76,11 +76,16 @@
   fetchPtzInfo();
   setInterval(fetchPtzInfo, 10000);
 
-  // ---- Preview: pull a JPEG snapshot at ~5 fps ---------------------------
+  // ---- Preview: pull a JPEG snapshot at up to ~12 fps --------------------
 
+  // A 640x360 snapshot costs the Pi ~6 ms and ~33 KB; the camera's proxy feed runs at 30 fps.
+  const PREVIEW_FRAME_MS = 80;
   const previewImg = document.getElementById("ptz-preview");
   async function refreshPreview() {
-    const url = `/api/preview.jpg?t=${Date.now()}`;
+    if (document.hidden) { setTimeout(refreshPreview, 500); return; }
+    const t0 = Date.now();
+    const url = `/api/preview.jpg?t=${t0}`;
+    let wait = 1000;  // no camera yet: don't hammer the Pi
     try {
       const r = await fetch(url);
       if (r.ok) {
@@ -89,13 +94,14 @@
         previewImg._lastBlobUrl = URL.createObjectURL(blob);
         previewImg.src = previewImg._lastBlobUrl;
         previewImg.hidden = false;
+        wait = Math.max(0, PREVIEW_FRAME_MS - (Date.now() - t0));
       } else {
         previewImg.hidden = true;
       }
     } catch (_) {
       previewImg.hidden = true;
     } finally {
-      setTimeout(refreshPreview, 200);
+      setTimeout(refreshPreview, wait);
     }
   }
   refreshPreview();

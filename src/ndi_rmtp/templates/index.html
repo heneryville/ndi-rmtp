@@ -253,6 +253,12 @@
       </div>
     </section>
 
+    <section class="card streaming-only" id="yt-golive-card" hidden>
+      <h2>This broadcast starts manually</h2>
+      <p class="yt-sub" id="yt-golive-note">It was scheduled in YouTube Studio without auto-start. The appliance is starting it now.</p>
+      <button type="button" class="btn-primary" id="yt-golive-btn">Go live now</button>
+    </section>
+
     {# API mode observes the broadcast directly, so a negative here is real (see youtube.py). #}
     <section class="card streaming-only" id="yt-api-help" hidden>
       <h2>YouTube hasn't started the broadcast</h2>
@@ -546,8 +552,29 @@
       const streaming = document.body.dataset.state === "STREAMING" || document.body.dataset.state === "STARTING";
       ytApiStatus.hidden = !streaming || live;
       ytApiStatus.textContent = data.state === "none" ? "Creating broadcast…" : "Waiting for YouTube…";
-      ytApiHelp.hidden = !(document.body.dataset.state === "STREAMING" && !live && _lastUptime > 120);
+      ytApiHelp.hidden = !(document.body.dataset.state === "STREAMING" && !live && _lastUptime > 120) || data.manual_start;
+      renderGoLive(data);
     }
+
+    const ytGoLiveCard = document.getElementById("yt-golive-card");
+    const ytGoLiveNote = document.getElementById("yt-golive-note");
+    const ytGoLiveBtn = document.getElementById("yt-golive-btn");
+    function renderGoLive(data) {
+      ytGoLiveCard.hidden = !(data.manual_start && data.state !== "live");
+      ytGoLiveNote.textContent = data.go_live_error ||
+        "It was scheduled in YouTube Studio without auto-start. The appliance is starting it now.";
+      ytGoLiveNote.classList.toggle("err", Boolean(data.go_live_error));
+    }
+    ytGoLiveBtn.addEventListener("click", async () => {
+      ytGoLiveBtn.disabled = true; ytGoLiveBtn.textContent = "Starting…";
+      try {
+        const r = await fetch("/api/youtube/go-live", { method: "POST" });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) showFlash(d.detail || `Go live failed (HTTP ${r.status}).`);
+        else { renderGoLive(d); if (_gl) _gl.yt = d; }
+      } catch (_) { showFlash("Couldn't reach the appliance."); }
+      ytGoLiveBtn.disabled = false; ytGoLiveBtn.textContent = "Go live now";
+    });
 
     async function pollYouTube() {
       let data;
@@ -558,7 +585,7 @@
       } catch (_) { return; }   // offline: leave the last render in place
       _ytMode = data.mode || "scrape";
       if (_ytMode === "api") { renderApi(data); return; }
-      ytApiCard.hidden = true; ytApiHelp.hidden = true; ytCard.hidden = false;
+      ytApiCard.hidden = true; ytApiHelp.hidden = true; ytGoLiveCard.hidden = true; ytCard.hidden = false;
 
       const [headline, note] = YT_COPY[data.state] || YT_COPY.unavailable;
       if (ytCard) ytCard.dataset.yt = data.state;
@@ -700,6 +727,7 @@
       const firstOpen = p.steps.find(s => !p.done[s] && !(s === "video" && _gl.status?.state === "STREAMING"));
       if (step === firstOpen && !p.error) {
         const waited = (Date.now() - _gl.t0) / 1000;
+        if (step === "live" && _gl.yt?.manual_start) return ["active", _gl.yt.go_live_error || "Manual-start broadcast — starting it on YouTube…"];
         if (step === "live" && waited > 120) return ["active", "YouTube still hasn't started it. Try Stop, then Start."];
         return ["active", GL_STEPS[step][1]];
       }
@@ -751,6 +779,7 @@
           _gl.status = st;
           if (p.steps?.includes("live") && st.state === "STREAMING" && ytTick++ % 4 === 0) {
             _gl.yt = await fetch("/api/youtube").then(r => r.json());
+            renderGoLive(_gl.yt);
           }
         } catch (_) { /* keep narrating; the next tick retries */ }
         glRender();
@@ -900,7 +929,7 @@
             <span class="pick-title">${escapeHtml(b.title)}</span>
             <span class="hint">${escapeHtml(b.ending_at
               ? `Stopped · ends ${new Date(b.ending_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} unless you resume it`
-              : [pickWhen(b.scheduled_start), PICK_STATUS[b.status] || b.status, b.privacy].filter(Boolean).join(" · "))}</span>
+              : [pickWhen(b.scheduled_start), PICK_STATUS[b.status] || b.status, b.privacy, b.auto_start === false && "starts manually"].filter(Boolean).join(" · "))}</span>
           </span>
           <button type="button" class="btn-primary pick-go" data-id="${escapeHtml(b.id)}">${b.ending_at ? "Resume" : "Start"}</button>
         </div>`).join("");

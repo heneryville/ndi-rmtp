@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 _FINDER_WARMUP_S = 2.0
 # How long to wait for the receiver to report `is_connected()` after set_source.
 _CONNECT_TIMEOUT_S = 4.0
+# NDI's connection count reads 0 for seconds at a time while frames keep arriving, and NDI
+# reconnects on its own; only an outage this long makes us look the source up again.
+_RECONNECT_AFTER_S = 15.0
 
 
 class PtzController:
@@ -57,6 +60,7 @@ class PtzController:
         self._video_frame = VideoFrameSync()
         self._frame_sync.set_video_frame(self._video_frame)
         self._connected_to: Optional[str] = None
+        self._down_since: Optional[float] = None
         self._lock = threading.Lock()
 
     def close(self) -> None:
@@ -86,8 +90,14 @@ class PtzController:
         """Connect the receiver to source_name if not already. Returns True
         on success; False if the source isn't visible or refuses connection."""
         with self._lock:
-            if self._connected_to == source_name and self._receiver.is_connected():
-                return True
+            if self._connected_to == source_name:
+                if self._receiver.is_connected():
+                    self._down_since = None
+                    return True
+                now = time.monotonic()
+                self._down_since = self._down_since or now
+                if now - self._down_since < _RECONNECT_AFTER_S:
+                    return True
             source = self._find_source(source_name)
             if source is None:
                 logger.warning("PTZ: source %r not visible to Finder", source_name)
@@ -101,6 +111,7 @@ class PtzController:
             while time.monotonic() < deadline:
                 if self._receiver.is_connected():
                     self._connected_to = source_name
+                    self._down_since = None
                     return True
                 time.sleep(0.1)
             logger.warning("PTZ: receiver did not connect to %r within timeout", source_name)

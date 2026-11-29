@@ -191,7 +191,7 @@ class BroadcastManager:
                 rows.append({
                     "id": b.id, "title": b.title, "status": b.life_cycle_status, "privacy": b.privacy,
                     "scheduled_start": b.scheduled_start.isoformat() if b.scheduled_start else None,
-                    "watch_url": b.watch_url,
+                    "watch_url": b.watch_url, "auto_start": b.auto_start,
                     "ending_at": self._ending_at(ward, b.id),
                 })
         rows.sort(key=lambda r: r["scheduled_start"] or "")
@@ -340,29 +340,47 @@ class BroadcastManager:
             return cached[1]
         w = self._ward(ward)
         data = {"mode": "api", "connected": w.yt_connected, "needs_reconnect": w.yt_needs_reconnect,
-                "channel_title": w.yt_channel_title, "state": "none", "watch_url": ""}
+                "channel_title": w.yt_channel_title, "state": "none", "watch_url": "",
+                "manual_start": False, "go_live_error": None}
         bid = self._active.get(ward)
         if bid and w.yt_connected:
             try:
                 b = await self._client.get_broadcast(ward, bid)
                 if b:
                     data["state"], data["watch_url"] = b.life_cycle_status, b.watch_url
-                    if bid in self._go_live and b.life_cycle_status == "ready":
-                        await self._push_live(ward, bid)
+                    if bid in self._go_live:
+                        data["manual_start"] = True
+                        data["go_live_error"] = await self._push_live(ward, b)
             except (YouTubeError, httpx.HTTPError, ReauthRequired, AuthError) as e:
                 data["state"] = "unavailable"
                 logger.info("status check for %r failed: %s", ward, e)
         self._status_cache[ward] = (self._clock(), data)
         return data
 
-    async def _push_live(self, ward: str, bid: str) -> None:
+    async def go_live_now(self, ward: str) -> dict:
+        """The operator's "Go live now": push the picked broadcast on immediately, not at the next poll."""
+        self._status_cache.pop(ward, None)
+        return await self.status(ward)
+
+    async def _push_live(self, ward: str, b: Broadcast) -> str | None:
+        # Studio broadcasts usually have the monitor stream on, and then YouTube only accepts ready → testing → live.
+        step = {"ready": "testing" if b.monitor_stream else "live", "testing": "live"}.get(b.life_cycle_status)
+        if step is None:
+            if b.life_cycle_status in ("live", "complete"):
+                self._go_live.discard(b.id)
+            return None
         try:
-            await self._client.transition(ward, bid, "live")
-            self._go_live.discard(bid)
-            logger.info("transitioned picked broadcast %s live for %r", bid, ward)
+            await self._client.transition(ward, b.id, step)
+            if step == "live":
+                self._go_live.discard(b.id)
+            logger.info("transitioned picked broadcast %s to %s for %r", b.id, step, ward)
+            return None
         except YouTubeError as e:
             # Fails until YouTube sees the encoder's data; the next status poll retries.
-            logger.info("broadcast %s not ready to go live yet: %s", bid, e)
+            logger.info("broadcast %s not ready for %s yet: %s", b.id, step, e)
+            if e.reason == "errorStreamInactive":
+                return None
+            return f"YouTube won't start it yet ({e.reason})."
 
     def _expired(self, b: Broadcast) -> bool:
         if b.life_cycle_status == "complete":

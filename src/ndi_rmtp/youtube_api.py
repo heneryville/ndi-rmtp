@@ -43,6 +43,7 @@ class Broadcast:
     actual_end: datetime | None
     auto_start: bool = True
     actual_start: datetime | None = None
+    monitor_stream: bool = False
 
     @property
     def watch_url(self) -> str:
@@ -62,6 +63,7 @@ class Broadcast:
             scheduled_start=_ts(sn.get("scheduledStartTime")), actual_end=_ts(sn.get("actualEndTime")),
             auto_start=cd.get("enableAutoStart", True),
             actual_start=_ts(sn.get("actualStartTime")),
+            monitor_stream=cd.get("monitorStream", {}).get("enableMonitorStream", False),
         )
 
 

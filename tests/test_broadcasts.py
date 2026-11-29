@@ -509,7 +509,8 @@ async def test_status_pushes_non_autostart_pick_live(setup):
     client.broadcasts["studio"] = b
     await mgr.prepare("W", broadcast_id="studio")
     client.fail_on["transition"] = YouTubeError("errorStreamInactive", 403)
-    await mgr.status("W")
+    data = await mgr.status("W")
+    assert data["manual_start"] and data["go_live_error"] is None
     del client.fail_on["transition"]
     mgr._status_cache.clear()
     await mgr.status("W")
@@ -517,6 +518,34 @@ async def test_status_pushes_non_autostart_pick_live(setup):
     mgr._status_cache.clear()
     await mgr.status("W")
     assert client.transitions == [("studio", "live")]
+
+
+async def test_monitor_stream_pick_goes_live_through_testing(setup):
+    mgr, client, _ = setup
+    b = bc("studio", ours=False)
+    b.auto_start, b.monitor_stream = False, True
+    client.broadcasts["studio"] = b
+    await mgr.prepare("W", broadcast_id="studio")
+    await mgr.status("W")
+    assert client.transitions == [("studio", "testing")]
+    b.life_cycle_status = "testStarting"
+    await mgr.go_live_now("W")
+    assert client.transitions == [("studio", "testing")]
+    b.life_cycle_status = "testing"
+    data = await mgr.go_live_now("W")
+    assert client.transitions == [("studio", "testing"), ("studio", "live")]
+    assert data["manual_start"]
+
+
+async def test_go_live_surfaces_youtube_refusal(setup):
+    mgr, client, _ = setup
+    b = bc("studio", ours=False)
+    b.auto_start = False
+    client.broadcasts["studio"] = b
+    await mgr.prepare("W", broadcast_id="studio")
+    client.fail_on["transition"] = YouTubeError("invalidTransition", 403)
+    data = await mgr.go_live_now("W")
+    assert "invalidTransition" in data["go_live_error"]
 
 
 class ManualSleep:

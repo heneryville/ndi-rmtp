@@ -841,3 +841,46 @@ def test_camera_card_renders_phone_mode_switch(client):
     r = client.get("/camera", headers=_basic("admin", "hunter2"))
     assert 'data-ptz-mode="presets"' in r.text
     assert 'class="ptz-mode"' in r.text
+
+
+def _streaming(streamer):
+    streamer.status.return_value.to_dict.return_value = {"state": "STREAMING", "uptime_s": 0, "last_error": None, "log_tail": []}
+
+
+def test_auto_stop_70_min_after_page_last_open(tmp_path, config, streamer, discovery):
+    import asyncio
+    from ndi_rmtp.app import AUTO_STOP_AFTER_S
+    config_path = tmp_path / "config.toml"
+    config.save(config_path)
+    app = build_app(config_path=config_path, streamer=streamer, discovery=discovery)
+    _streaming(streamer)
+    app.state.presence.update(started=0.0, seen=500.0)
+    assert not asyncio.run(app.state.auto_stop_check(AUTO_STOP_AFTER_S + 1))
+    assert asyncio.run(app.state.auto_stop_check(AUTO_STOP_AFTER_S + 501))
+    streamer.stop.assert_awaited_once()
+    assert app.state.presence["started"] is None
+
+
+def test_no_auto_stop_within_70_min_of_start_or_page_visit(tmp_path, config, streamer, discovery):
+    import asyncio
+    from ndi_rmtp.app import AUTO_STOP_AFTER_S
+    config_path = tmp_path / "config.toml"
+    config.save(config_path)
+    app = build_app(config_path=config_path, streamer=streamer, discovery=discovery)
+    _streaming(streamer)
+    check = app.state.auto_stop_check
+    app.state.presence.update(started=1000.0, seen=0.0)
+    assert not asyncio.run(check(AUTO_STOP_AFTER_S + 500))
+    streamer.stop.assert_not_awaited()
+
+
+def test_status_poll_and_start_feed_auto_stop(client):
+    app = client.app
+    app.state.presence.update(started=None, seen=0.0)
+    client.get("/api/status", headers=_basic("admin", "hunter2"))
+    assert app.state.presence["seen"] > 0
+    r = client.post("/api/start", data={"source": "SRC1", "quality": "high"}, headers=_basic("admin", "hunter2"))
+    assert r.status_code == 200
+    assert app.state.presence["started"] is not None
+    client.post("/api/stop", headers=_basic("admin", "hunter2"))
+    assert app.state.presence["started"] is None

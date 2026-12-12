@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import date
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -48,6 +49,10 @@ _CPU_TEMP_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
 YOUTUBE_CONTROL_ROOM_URL = "https://studio.youtube.com/channel/{channel_id}/livestreaming/dashboard"
 YOUTUBE_STUDIO_URL = "https://studio.youtube.com/"
 
+# A stream stops itself once nobody has had the stream page open this long (a forgotten Stop).
+AUTO_STOP_AFTER_S = 70 * 60
+AUTO_STOP_CHECK_S = 30
+
 
 def _read_cpu_temp_c() -> Optional[float]:
     """Return CPU temperature in Celsius, or None if unavailable.
@@ -76,9 +81,11 @@ def build_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
-        task = asyncio.create_task(youtube_services.manager.run_sweeper()) if youtube_services else None
+        tasks = [asyncio.create_task(_auto_stop_loop())]
+        if youtube_services:
+            tasks.append(asyncio.create_task(youtube_services.manager.run_sweeper()))
         yield
-        if task:
+        for task in tasks:
             task.cancel()
 
     app = FastAPI(title="ndi-rmtp", lifespan=lifespan)
@@ -92,6 +99,41 @@ def build_app(
     def _progress_fail(message: str, fallback: bool = False) -> str:
         progress.update(error=message, fallback=fallback)
         return message
+    # Monotonic times of the last Start and the last stream-page poll.
+    presence: dict = {"started": None, "seen": time.monotonic()}
+    app.state.presence = presence
+
+    async def _stop_stream() -> Optional[str]:
+        presence["started"] = None
+        await streamer.stop()
+        cfg = get_config()
+        ward = (youtube_services.manager.started_ward if youtube_services else None) or cfg.stream.active_ward
+        if _yt_ward(cfg, ward) is not None:
+            return await youtube_services.manager.finish(ward)
+        return None
+
+    async def auto_stop_check(now: Optional[float] = None) -> bool:
+        """Stop a stream once no page has polled /api/status for AUTO_STOP_AFTER_S."""
+        now = time.monotonic() if now is None else now
+        started = presence["started"]
+        if started is None or now - max(started, presence["seen"]) < AUTO_STOP_AFTER_S:
+            return False
+        if streamer.status().to_dict()["state"] == "IDLE":
+            presence["started"] = None
+            return False
+        logger.warning("auto-stop: nobody on the stream page for %d min", (now - presence["seen"]) // 60)
+        await _stop_stream()
+        return True
+    app.state.auto_stop_check = auto_stop_check
+
+    async def _auto_stop_loop() -> None:
+        while True:
+            await asyncio.sleep(AUTO_STOP_CHECK_S)
+            try:
+                await auto_stop_check()
+            except Exception:
+                logger.exception("auto-stop check crashed")
+
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
     liveness = LivenessChecker()
 
@@ -239,6 +281,7 @@ def build_app(
 
     @app.get("/api/status", dependencies=[Depends(require_auth)])
     def api_status():
+        presence["seen"] = time.monotonic()
         data = streamer.status().to_dict()
         data["cpu_temp_c"] = _read_cpu_temp_c()
         return data
@@ -361,6 +404,7 @@ def build_app(
                 raise HTTPException(status_code=409, detail=_progress_fail(str(e)))
             if prepared and mode == "intro":
                 youtube_services.manager.note_on_intro(prepared.broadcast_id)
+            presence["started"] = time.monotonic()
             progress["done"]["encoder"] = "Encoder running"
             progress["phase"] = "video"
         finally:
@@ -373,13 +417,7 @@ def build_app(
 
     @app.post("/api/stop", dependencies=[Depends(require_auth)])
     async def api_stop():
-        await streamer.stop()
-        cfg = get_config()
-        warning = None
-        ward = (youtube_services.manager.started_ward if youtube_services else None) or cfg.stream.active_ward
-        if _yt_ward(cfg, ward) is not None:
-            warning = await youtube_services.manager.finish(ward)
-        return {"ok": True, "warning": warning}
+        return {"ok": True, "warning": await _stop_stream()}
 
     @app.post("/api/mute", dependencies=[Depends(require_auth)])
     async def api_mute(muted: bool = Form(...)):
